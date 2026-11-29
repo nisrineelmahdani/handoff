@@ -21,6 +21,17 @@ import { firebaseApp } from "../firebase";
 import { SaveDraftButton, SavedDrafts, useOnline } from "./saved-drafts";
 import { ReportDiff } from "./report-diff";
 import { MarkdownEditor } from "./markdown-editor";
+import { reportSections } from "./report-markdown";
+import {
+  appendSuggestedFix,
+  fixInstructions,
+  fixSections,
+  fixSourceHeader,
+  readFixSuggestion,
+  validFixPath,
+  type FixSource,
+  type FixSuggestion,
+} from "./suggested-fix";
 import { ReportExport } from "./report-export";
 import { LogFileImport } from "./log-file-import";
 import type { EvidenceLine } from "./log-evidence";
@@ -110,13 +121,17 @@ function getCloudAppCheck(): AppCheck {
   return cloudAppCheck;
 }
 
-async function getCloudModel(systemInstruction?: string) {
+async function getCloudModel(systemInstruction?: string, json = false) {
   await getToken(getCloudAppCheck());
 
   const ai = getAI(firebaseApp, { backend: new GoogleAIBackend() });
   return getGenerativeModel(ai, {
     mode: InferenceMode.ONLY_IN_CLOUD,
-    inCloudParams: { model: "gemini-3.5-flash-lite", systemInstruction },
+    inCloudParams: {
+      model: "gemini-3.5-flash-lite",
+      systemInstruction,
+      generationConfig: json ? { responseMimeType: "application/json" } : undefined,
+    },
   });
 }
 
@@ -217,17 +232,36 @@ export default function Home() {
   const previewHighlights = useRef<HTMLPreElement>(null);
   const exampleMenu = useRef<HTMLDetailsElement>(null);
   const cloudTrigger = useRef<HTMLButtonElement>(null);
+  const fixTrigger = useRef<HTMLButtonElement>(null);
+  const reviewTrigger = useRef<HTMLButtonElement | null>(null);
+  const fixHeading = useRef<HTMLHeadingElement>(null);
+  const fixReviewField = useRef<HTMLTextAreaElement>(null);
   const [hasSelection, setHasSelection] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
   const [localStage, setLocalStage] = useState<"preparing" | "generating" | null>(null);
   const [downloadProgress, setDownloadProgress] = useState<number>();
   const isGenerating = localStage !== null;
   const [draftError, setDraftError] = useState<string | null>(null);
-  const [cloudReview, setCloudReview] = useState<{ text: string; version: number } | null>(null);
+  const [cloudReview, setCloudReview] = useState<{
+    kind: "polish" | "fix"; text: string; version: number; source?: FixSource;
+  } | null>(null);
+  const [fixPath, setFixPath] = useState("");
+  const [fixExcerpt, setFixExcerpt] = useState("");
+  const [fixSelection, setFixSelection] = useState(false);
+  const [fixMaskHistory, setFixMaskHistory] = useState<string[]>([]);
+  const [fixResult, setFixResult] = useState<FixSuggestion | null>(null);
+  const [fixFeedback, setFixFeedback] = useState("");
+  const canSuggestFix = draft !== null && reportSections(draft)[0].present;
+  const outgoing = cloudReview
+    ? cloudReview.text + (cloudReview.source
+      ? fixSourceHeader(cloudReview.source.path) + cloudReview.source.excerpt
+      : "")
+    : "";
   const [candidate, setCandidate] = useState<{ approved: string; markdown: string; version: number } | null>(null);
   const [draftSource, setDraftSource] = useState<"Generated on-device" | "Written manually" | "Polished in cloud">("Generated on-device");
   const reviewDialog = useRef<HTMLDialogElement>(null);
-  const [isPolishing, setIsPolishing] = useState(false);
+  const [cloudTask, setCloudTask] = useState<"polish" | "fix" | null>(null);
+  const isPolishing = cloudTask !== null;
   const [polishError, setPolishError] = useState<string | null>(null);
   const [savedDraftsVersion, setSavedDraftsVersion] = useState(0);
   const [localDraftGeneration, setLocalDraftGeneration] = useState(0);
@@ -250,6 +284,8 @@ export default function Home() {
     reviewDialog.current?.close();
     setCloudReview(null);
     setCandidate(null);
+    setFixResult(null);
+    setFixFeedback("");
     setPolishError(null);
   }
 
@@ -268,6 +304,8 @@ export default function Home() {
 
   function invalidateInputs(message: string) {
     setPreviewHistory([]);
+    setFixPath("");
+    setFixExcerpt("");
     setMaskedLines(undefined);
     setIncludeComparison(false);
     setHasSelection(false);
@@ -393,13 +431,67 @@ export default function Home() {
     field.scrollTop = (preview.text.slice(0, start).split("\n").length - 1) * parseFloat(getComputedStyle(field).lineHeight);
   }
 
-  function openCloudReview() {
+  function openCloudReview(kind: "polish" | "fix") {
     if (!online || !draft?.trim() || isGenerating || polishInProgress.current) return;
-    setCloudReview({ text: draft, version: draftVersion.current });
+    const path = fixPath.trim();
+    if (kind === "fix" && (!canSuggestFix || !validFixPath(path))) return;
+
+    const source = kind === "fix" && fixExcerpt.trim()
+      ? { path, excerpt: redactLogs(fixExcerpt).replace(/\r\n?/g, "\n") }
+      : undefined;
+    reviewTrigger.current = kind === "fix" ? fixTrigger.current : cloudTrigger.current;
+    setFixSelection(false);
+    setFixMaskHistory([]);
+    setCloudReview({
+      kind, text: source ? draft.replace(/\r\n?/g, "\n") : draft, version: draftVersion.current, source,
+    });
     reviewDialog.current?.showModal();
   }
 
-  async function polishDraft() {
+  function updateFixSelection({ currentTarget }: { currentTarget: HTMLTextAreaElement }) {
+    const excerptLength = cloudReview?.source?.excerpt.length ?? 0;
+    const { selectionStart, selectionEnd } = currentTarget;
+    setFixSelection(selectionStart >= outgoing.length - excerptLength && selectionEnd > selectionStart);
+  }
+
+  function maskFixExcerpt(all: boolean) {
+    const field = fixReviewField.current;
+    const source = cloudReview?.source;
+    if (!field || !source) return;
+    const offset = outgoing.length - source.excerpt.length;
+    const start = field.selectionStart - offset;
+    const end = field.selectionEnd - offset;
+    if (start < 0 || start === end) return;
+    const excerpt = all
+      ? source.excerpt.replaceAll(source.excerpt.slice(start, end), () => manualMask)
+      : source.excerpt.slice(0, start) + manualMask + source.excerpt.slice(end);
+    setFixMaskHistory([...fixMaskHistory, source.excerpt]);
+    setCloudReview({ ...cloudReview, source: { ...source, excerpt } });
+    setFixSelection(false);
+    field.focus();
+    field.setSelectionRange(offset + start, offset + start);
+  }
+
+  function undoFixMask() {
+    const excerpt = fixMaskHistory.at(-1);
+    if (!cloudReview?.source || excerpt === undefined) return;
+    setCloudReview({ ...cloudReview, source: { ...cloudReview.source, excerpt } });
+    setFixMaskHistory(fixMaskHistory.slice(0, -1));
+    setFixSelection(false);
+    fixReviewField.current?.focus();
+    fixReviewField.current?.setSelectionRange(0, 0);
+  }
+
+  async function copyFixPatch(patch: string) {
+    try {
+      await navigator.clipboard.writeText(patch);
+      setFixFeedback("Copied patch.");
+    } catch {
+      setFixFeedback("Clipboard access failed. Select the patch and copy it manually.");
+    }
+  }
+
+  async function sendCloudReview() {
     if (
       !navigator.onLine ||
       cloudReview === null ||
@@ -410,27 +502,40 @@ export default function Home() {
       return;
     }
 
-    const { text, version } = cloudReview;
+    const { text, version, kind, source } = cloudReview;
+    const payload = outgoing;
     setCandidate(null);
     polishInProgress.current = true;
     reviewDialog.current?.close();
     setCloudReview(null);
-    setIsPolishing(true);
+    setCloudTask(kind);
+    setFixResult(null);
+    setFixFeedback("");
     setPolishError(null);
 
     try {
-      const model = await getCloudModel(polishInstructions);
+      const model = await getCloudModel(kind === "fix" ? fixInstructions : polishInstructions, kind === "fix");
       if (version !== draftVersion.current) {
         return;
       }
 
-      const result = await model.generateContent(text);
+      const result = await model.generateContent(payload);
       if (version !== draftVersion.current) {
         return;
       }
 
       if (result.response.inferenceSource !== InferenceSource.IN_CLOUD) {
         setPolishError("The response could not be verified as cloud inference. Your draft is unchanged.");
+        return;
+      }
+
+      if (kind === "fix") {
+        try {
+          setFixResult(readFixSuggestion(result.response.text(), source));
+          requestAnimationFrame(() => fixHeading.current?.focus());
+        } catch {
+          setPolishError("Gemini returned incomplete fix guidance. Your draft is unchanged. Try again.");
+        }
         return;
       }
 
@@ -447,15 +552,16 @@ export default function Home() {
       });
     } catch {
       if (version === draftVersion.current) {
+        const failure = kind === "fix" ? "Could not suggest a fix." : "Cloud polishing failed.";
         setPolishError(
           process.env.NODE_ENV === "development" && window.location.hostname === "localhost"
-            ? "Cloud polishing failed. Check your connection and the Firebase App Check debug token registered for this browser, then try again."
-            : "Cloud polishing failed. Check your connection and allow reCAPTCHA Enterprise to load, then try again. If the problem persists, check the hosted Firebase App Check configuration.",
+            ? `${failure} Check your connection and the Firebase App Check debug token registered for this browser, then try again.`
+            : `${failure} Check your connection and allow reCAPTCHA Enterprise to load, then try again. If the problem persists, check the hosted Firebase App Check configuration.`,
         );
       }
     } finally {
       polishInProgress.current = false;
-      setIsPolishing(false);
+      setCloudTask(null);
     }
   }
 
@@ -771,8 +877,8 @@ export default function Home() {
                 <>
                   <button ref={cloudTrigger} className={candidate ? undefined : "primary"} type="button"
                     aria-disabled={!online || !draft.trim() || isPolishing}
-                    aria-haspopup="dialog" onClick={openCloudReview}>
-                    {isPolishing ? "Polishing in cloud…" : "Review for cloud"}
+                    aria-haspopup="dialog" onClick={() => openCloudReview("polish")}>
+                    {cloudTask === "polish" ? "Polishing in cloud…" : "Review for cloud"}
                   </button>
                   <button type="button" disabled={!preview || isPolishing} aria-describedby={!preview ? "local-draft-help" : undefined}
                     onClick={generateDraft}>{draftSource === "Written manually" ? "Generate draft locally" : "Regenerate locally"}</button>
@@ -790,7 +896,63 @@ export default function Home() {
             )}
             {localStage === "generating" && <p className="muted" role="status">Generating an issue draft on this device…</p>}
             {draftError && <p role="alert">{draftError}</p>}
-            {isPolishing && <p className="muted" role="status">Polishing the approved draft in the cloud…</p>}
+            {cloudTask && <p className="muted" role="status">{cloudTask === "fix"
+              ? "Preparing fix guidance in the cloud…"
+              : "Polishing the approved draft in the cloud…"}</p>}
+            {draft !== null && canSuggestFix && (
+              <section className="flow fix-panel" aria-labelledby="suggested-fix-heading">
+                <h3 id="suggested-fix-heading">Suggested fix</h3>
+                <details className="flow compact">
+                  <summary>Add a source excerpt (optional)</summary>
+                  <div className="field">
+                    <label htmlFor="fix-path">Repository-relative file path</label>
+                    <input id="fix-path" type="text" value={fixPath} disabled={isPolishing} maxLength={240}
+                      aria-invalid={!validFixPath(fixPath.trim())}
+                      onChange={(event) => {
+                        setFixPath(event.target.value);
+                        setFixResult(null);
+                      }} />
+                    {!validFixPath(fixPath.trim()) && <p role="alert">Enter a repository-relative path such as src/checkout.ts.</p>}
+                    <label htmlFor="fix-excerpt">Source excerpt</label>
+                    <textarea id="fix-excerpt" rows={5} value={fixExcerpt} disabled={isPolishing}
+                      onChange={(event) => {
+                        setFixExcerpt(event.target.value);
+                        setFixResult(null);
+                      }} />
+                  </div>
+                </details>
+                <button type="button" ref={fixTrigger} aria-haspopup="dialog"
+                  disabled={!online || isGenerating || isPolishing || !validFixPath(fixPath.trim())}
+                  onClick={() => openCloudReview("fix")}>Suggest a fix</button>
+                {fixResult && (
+                  <section className="flow compact" aria-labelledby="fix-result-heading">
+                    <h4 id="fix-result-heading" ref={fixHeading} tabIndex={-1}>Suggested fix for review</h4>
+                    <dl className="flow compact">
+                      {fixSections.map(([key, label]) => (
+                        <div key={key}><dt>{label}</dt><dd>{fixResult[key]}</dd></div>
+                      ))}
+                    </dl>
+                    {fixResult.needed && <p className="fix-needed">{fixResult.needed}</p>}
+                    {fixResult.patch && (
+                      <>
+                        <h4 id="fix-patch-heading">Suggested patch against the reviewed excerpt</h4>
+                        <pre className="source-preview" tabIndex={0} aria-labelledby="fix-patch-heading">{fixResult.patch}</pre>
+                      </>
+                    )}
+                    <div className="actions">
+                      <button type="button" onClick={() => {
+                        updateDraft(appendSuggestedFix(draft, fixResult));
+                        requestAnimationFrame(() => fixTrigger.current?.focus());
+                      }}>Add to report</button>
+                      {fixResult.patch && <button type="button" onClick={() => {
+                        if (fixResult.patch) void copyFixPatch(fixResult.patch);
+                      }}>Copy patch</button>}
+                    </div>
+                    {fixFeedback && <p role="status">{fixFeedback}</p>}
+                  </section>
+                )}
+              </section>
+            )}
             {polishError && <p role="alert">{polishError}</p>}
             {draft !== null ? (
               <div key={localDraftGeneration} className={draftSource === "Generated on-device" ? "report-reveal" : undefined}>
@@ -826,21 +988,34 @@ export default function Home() {
 
       <dialog className="cloud-review" ref={reviewDialog} aria-labelledby="cloud-review-heading" aria-describedby="cloud-review-description"
         onCancel={() => setCloudReview(null)}
-        onClose={() => cloudTrigger.current?.focus({ preventScroll: true })}>
+        onClose={() => reviewTrigger.current?.focus({ preventScroll: true })}>
         <div className="panel-header">
           <h2 id="cloud-review-heading">Review Markdown before sending</h2>
         </div>
         <div className="panel-body flow review-content">
           <p id="cloud-review-description" className="cloud-heading">To: Gemini in the cloud</p>
           <h3 id="outgoing-markdown">What will be sent</h3>
-          <pre className="source-preview" tabIndex={0} aria-labelledby="outgoing-markdown">{cloudReview?.text}</pre>
+          {cloudReview?.source ? (
+            <textarea ref={fixReviewField} className="source-preview fix-review-field" readOnly rows={12}
+              aria-labelledby="outgoing-markdown" value={outgoing}
+              onSelect={updateFixSelection} onKeyUp={updateFixSelection} onPointerUp={updateFixSelection} />
+          ) : (
+            <pre className="source-preview" tabIndex={0} aria-labelledby="outgoing-markdown">{outgoing}</pre>
+          )}
         </div>
         <div className="actions review-footer">
+          {cloudReview?.source && (
+            <>
+              <button type="button" disabled={!fixSelection} onClick={() => maskFixExcerpt(false)}>Mask excerpt selection</button>
+              <button type="button" disabled={!fixSelection} onClick={() => maskFixExcerpt(true)}>Mask all excerpt matches</button>
+              <button type="button" disabled={!fixMaskHistory.length} onClick={undoFixMask}>Undo excerpt mask</button>
+            </>
+          )}
           <button type="button" autoFocus onClick={() => {
             reviewDialog.current?.close();
             setCloudReview(null);
           }}>Cancel</button>
-          <button className="primary" type="button" disabled={!online || !cloudReview?.text.trim()} onClick={polishDraft}>Send to cloud</button>
+          <button className="primary" type="button" disabled={!online || !cloudReview?.text.trim()} onClick={sendCloudReview}>Send to cloud</button>
         </div>
       </dialog>
     </main>

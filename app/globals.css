@@ -385,3 +385,17 @@ button.evidence-link { display: inline; min-height: auto; padding: 0; color: var
   from { opacity: 0.55; transform: translateY(0.3rem); }
   to { opacity: 1; transform: translateY(0); }
 }
+
+.fix-panel {
+  padding: 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 0.55rem;
+  background: var(--field);
+}
+.fix-panel summary { cursor: pointer; }
+.fix-panel details .field { margin-top: 0.5rem; }
+.fix-panel dt { font-weight: 650; }
+.fix-panel :is(dd, .fix-needed) { white-space: pre-wrap; overflow-wrap: anywhere; }
+.fix-panel > button { justify-self: start; }
+.fix-panel input { min-width: 0; padding: 0.55rem; border: 1px solid var(--control-line); border-radius: 0.5rem; background: var(--panel); }
+.fix-review-field { resize: none; }
