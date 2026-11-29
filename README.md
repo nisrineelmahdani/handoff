@@ -57,3 +57,9 @@ If your sandbox blocks Turbopack from binding a local worker port, run `npm run 
 ## License
 
 [MIT](LICENSE)
+
+## Draft pull requests on GitHub
+
+Configure a GitHub App with **Contents** and **Pull requests** read/write permissions and install it on the selected repository. Set the App callback URL to `<HANDOFF_GITHUB_ORIGIN>/api/github/auth`. Fill in the optional GitHub variables from `.env.example` on the server. Use the exact Handoff origin without a trailing slash. The private key may contain literal PEM newlines or escaped `\n` sequences.
+
+In **Suggested fix**, sign in with GitHub in the new tab, return to the editor, and check access. Choose a base branch and file path, then fetch the file. The first version supports one configured repository and a single UTF-8 source file up to 24 KB. Approve the redacted cloud payload, review the exact draft PR, and confirm **Open draft PR**. The PR labels the regression test as proposed. If the base moves, fetch it again and regenerate the patch.

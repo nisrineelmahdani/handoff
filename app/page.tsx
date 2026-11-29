@@ -22,6 +22,8 @@ import { SaveDraftButton, SavedDrafts, useOnline } from "./saved-drafts";
 import { ReportDiff } from "./report-diff";
 import { MarkdownEditor } from "./markdown-editor";
 import { reportSections } from "./report-markdown";
+import { GitHubDraftPr, type DraftPrCandidate } from "./github-draft-pr";
+import type { GitHubSource } from "./github-types";
 import {
   appendSuggestedFix,
   fixInstructions,
@@ -243,8 +245,10 @@ export default function Home() {
   const isGenerating = localStage !== null;
   const [draftError, setDraftError] = useState<string | null>(null);
   const [cloudReview, setCloudReview] = useState<{
-    kind: "polish" | "fix"; text: string; version: number; source?: FixSource;
+    kind: "polish" | "fix"; text: string; version: number; source?: FixSource; github?: GitHubSource;
   } | null>(null);
+  const [githubSource, setGithubSource] = useState<GitHubSource | null>(null);
+  const [prCandidate, setPrCandidate] = useState<DraftPrCandidate | null>(null);
   const [fixPath, setFixPath] = useState("");
   const [fixExcerpt, setFixExcerpt] = useState("");
   const [fixSelection, setFixSelection] = useState(false);
@@ -285,6 +289,7 @@ export default function Home() {
     setCloudReview(null);
     setCandidate(null);
     setFixResult(null);
+    setPrCandidate(null);
     setFixFeedback("");
     setPolishError(null);
   }
@@ -306,6 +311,7 @@ export default function Home() {
     setPreviewHistory([]);
     setFixPath("");
     setFixExcerpt("");
+    setGithubSource(null);
     setMaskedLines(undefined);
     setIncludeComparison(false);
     setHasSelection(false);
@@ -433,17 +439,20 @@ export default function Home() {
 
   function openCloudReview(kind: "polish" | "fix") {
     if (!online || !draft?.trim() || isGenerating || polishInProgress.current) return;
-    const path = fixPath.trim();
+    const github = kind === "fix" ? githubSource ?? undefined : undefined;
+    const path = github?.path ?? fixPath.trim();
     if (kind === "fix" && (!canSuggestFix || !validFixPath(path))) return;
 
-    const source = kind === "fix" && fixExcerpt.trim()
-      ? { path, excerpt: redactLogs(fixExcerpt).replace(/\r\n?/g, "\n") }
+    const excerpt = github?.excerpt ?? fixExcerpt;
+    const source = kind === "fix" && excerpt.trim()
+      ? { path, excerpt: redactLogs(excerpt).replace(/\r\n?/g, "\n") }
       : undefined;
     reviewTrigger.current = kind === "fix" ? fixTrigger.current : cloudTrigger.current;
     setFixSelection(false);
     setFixMaskHistory([]);
     setCloudReview({
-      kind, text: source ? draft.replace(/\r\n?/g, "\n") : draft, version: draftVersion.current, source,
+      kind, text: source ? (github ? redactLogs(draft) : draft).replace(/\r\n?/g, "\n") : draft,
+      version: draftVersion.current, source, github,
     });
     reviewDialog.current?.showModal();
   }
@@ -502,7 +511,7 @@ export default function Home() {
       return;
     }
 
-    const { text, version, kind, source } = cloudReview;
+    const { text, version, kind, source, github } = cloudReview;
     const payload = outgoing;
     setCandidate(null);
     polishInProgress.current = true;
@@ -510,6 +519,7 @@ export default function Home() {
     setCloudReview(null);
     setCloudTask(kind);
     setFixResult(null);
+    setPrCandidate(null);
     setFixFeedback("");
     setPolishError(null);
 
@@ -531,7 +541,14 @@ export default function Home() {
 
       if (kind === "fix") {
         try {
-          setFixResult(readFixSuggestion(result.response.text(), source));
+          const suggestion = readFixSuggestion(result.response.text(), source);
+          setFixResult(suggestion);
+          if (github && suggestion.patch) {
+            setPrCandidate({
+              repository: github.repository, base: github.base, sha: github.sha, path: github.path,
+              report: text, test: suggestion.test, patch: suggestion.patch,
+            });
+          }
           requestAnimationFrame(() => fixHeading.current?.focus());
         } catch {
           setPolishError("Gemini returned incomplete fix guidance. Your draft is unchanged. Try again.");
@@ -902,7 +919,12 @@ export default function Home() {
             {draft !== null && canSuggestFix && (
               <section className="flow fix-panel" aria-labelledby="suggested-fix-heading">
                 <h3 id="suggested-fix-heading">Suggested fix</h3>
-                <details className="flow compact">
+                <GitHubDraftPr candidate={prCandidate} source={githubSource} busy={!online || isPolishing || isGenerating}
+                  onSource={(source) => {
+                    updateDraft(activeMarkdown.current);
+                    setGithubSource(source);
+                  }} />
+                {!githubSource && <details className="flow compact">
                   <summary>Add a source excerpt (optional)</summary>
                   <div className="field">
                     <label htmlFor="fix-path">Repository-relative file path</label>
@@ -920,9 +942,9 @@ export default function Home() {
                         setFixResult(null);
                       }} />
                   </div>
-                </details>
+                </details>}
                 <button type="button" ref={fixTrigger} aria-haspopup="dialog"
-                  disabled={!online || isGenerating || isPolishing || !validFixPath(fixPath.trim())}
+                  disabled={!online || isGenerating || isPolishing || (!githubSource && !validFixPath(fixPath.trim()))}
                   onClick={() => openCloudReview("fix")}>Suggest a fix</button>
                 {fixResult && (
                   <section className="flow compact" aria-labelledby="fix-result-heading">

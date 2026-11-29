@@ -1,8 +1,10 @@
 export type DiffLine = { kind: "unchanged" | "removed" | "added"; text: string };
 
 export function diffLines(before: string, after: string): DiffLine[] {
-  const oldLines = before.split("\n");
-  const newLines = after.split("\n");
+  return diffLineArrays(before.split("\n"), after.split("\n"));
+}
+
+export function diffLineArrays(oldLines: string[], newLines: string[]): DiffLine[] {
   let start = 0;
   while (start < oldLines.length && oldLines[start] === newLines[start]) start++;
 

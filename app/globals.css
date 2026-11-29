@@ -399,3 +399,8 @@ button.evidence-link { display: inline; min-height: auto; padding: 0; color: var
 .fix-panel > button { justify-self: start; }
 .fix-panel input { min-width: 0; padding: 0.55rem; border: 1px solid var(--control-line); border-radius: 0.5rem; background: var(--panel); }
 .fix-review-field { resize: none; }
+
+.github-draft > .flow { margin-top: 0.55rem; }
+.github-draft code { overflow-wrap: anywhere; }
+.github-pr-content { min-block-size: 0; overflow: auto; }
+.github-pr-content .source-preview { max-block-size: 20rem; }
