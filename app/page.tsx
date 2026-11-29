@@ -212,8 +212,22 @@ function cleanModelDraft(markdown: string, source: string, hasReproductionNotes:
   }).join("\n");
 }
 
+const workflow = [
+  ["logs", "Add logs"],
+  ["mask", "Review & mask"],
+  ["draft", "Draft report"],
+] as const;
+type Stage = typeof workflow[number][0];
+
 export default function Home() {
   const online = useOnline();
+  const [stage, setStage] = useState<Stage>("logs");
+  const [reviewedSource, setReviewedSource] = useState<number>();
+  const [draftSourceVersion, setDraftSourceVersion] = useState<number>();
+  const [showSaved, setShowSaved] = useState(false);
+  const [fixOpen, setFixOpen] = useState(false);
+  const [fixContext, setFixContext] = useState<"logs" | "paste" | "github">("logs");
+  const moreActions = useRef<HTMLDetailsElement>(null);
   const [logs, setLogs] = useState("");
   const [baseline, setBaseline] = useState("");
   const [includeComparison, setIncludeComparison] = useState(false);
@@ -275,7 +289,10 @@ export default function Home() {
   const activeMarkdown = useRef<string | null>(null);
   const savedMarkdown = useRef<{ source: number; text: string } | null>(null);
   const polishInProgress = useRef(false);
-  const sourceVersion = inputVersion.current;
+  const [sourceVersion, setSourceVersion] = useState(0);
+  const currentStage = workflow.findIndex(([key]) => key === stage);
+  const draftOutdated = draft !== null && draftSourceVersion !== sourceVersion;
+  const sourceReviewed = reviewedSource === sourceVersion;
 
   function refreshSavedDrafts() {
     setSavedDraftsVersion((version) => version + 1);
@@ -301,8 +318,9 @@ export default function Home() {
 
   function invalidateReport(message: string) {
     inputVersion.current += 1;
+    setSourceVersion(inputVersion.current);
     clearLocalGeneration();
-    updateDraft(null);
+    updateDraft(activeMarkdown.current);
     setDraftError(null);
     setInputStatus(message);
   }
@@ -325,11 +343,58 @@ export default function Home() {
     );
   }
 
-  function confirmSourceChange(replacing = false) {
-    if (hasUnsavedDraft() || (replacing && (logs || baseline || notes))) {
-      return window.confirm("Replace the current work? This clears the redaction preview and active report.");
+  function confirmSourceReplacement() {
+    return !logs.trim() || window.confirm("Replace the current logs? Your draft edits will be kept.");
+  }
+
+  function goTo(next: Stage, focusId?: string) {
+    if (next !== "draft") {
+      clearLocalGeneration();
+      reviewDialog.current?.close();
+      setCloudReview(null);
     }
-    return true;
+    setHasSelection(false);
+    setStage(next);
+    requestAnimationFrame(() => {
+      const target = document.getElementById(focusId ?? `${next}-stage-heading`);
+      target?.scrollIntoView({ block: "nearest" });
+      target?.focus({ preventScroll: true });
+    });
+  }
+
+  function previewRedaction() {
+    if (!logs.trim()) return;
+    if (!preview) {
+      const redactedLogs = redactLogs(logs).replace(/\r\n?/g, "\n");
+      const redactedNotes = redactLogs(notes).replace(/\r\n?/g, "\n").trim();
+      const redactedBaseline = redactLogs(baseline).replace(/\r\n?/g, "\n");
+      const hasBaseline = Boolean(redactedBaseline.trim());
+      const heading = hasBaseline ? "Failing logs:\n" : redactedNotes ? "Developer logs:\n" : "";
+      let text = heading + redactedLogs;
+      let baselineRange: SourcePreview["baselineRange"] = null;
+      if (hasBaseline) {
+        text += "\n\nBaseline logs:\n";
+        baselineRange = { start: text.length, end: text.length + redactedBaseline.length };
+        text += redactedBaseline;
+      }
+      if (redactedNotes) text += "\n\nReproduction notes:\n";
+      setPreviewHistory([{
+        text: text + redactedNotes,
+        logsStart: heading.length,
+        logsEnd: heading.length + redactedLogs.length,
+        notesStart: redactedNotes ? text.length : null,
+        baselineRange,
+        maskCount: 0,
+      }]);
+      setInputStatus("Redaction preview ready.");
+    }
+    goTo("mask", "redaction-preview");
+  }
+
+  function finishMasking() {
+    if (!preview) return;
+    setReviewedSource(inputVersion.current);
+    goTo("draft");
   }
 
   function focusPreviewButton() {
@@ -340,7 +405,7 @@ export default function Home() {
   }
 
   function loadSample(sample: string, label: string, sampleNotes = "") {
-    if (!confirmSourceChange(true)) return;
+    if (!confirmSourceReplacement()) return;
     if (exampleMenu.current) exampleMenu.current.open = false;
     setLogs(sample);
     setBaseline("");
@@ -350,10 +415,11 @@ export default function Home() {
   }
 
   function writeManually() {
-    if (draft !== null) return;
+    if (draft !== null || stage !== "draft" || !sourceReviewed) return;
     clearLocalGeneration();
     setDraftError(null);
     updateDraft(manualTemplate);
+    setDraftSourceVersion(inputVersion.current);
     setDraftSource("Written manually");
     requestAnimationFrame(() => document.getElementById("issue-draft")?.focus());
   }
@@ -361,7 +427,7 @@ export default function Home() {
   function maskSelection(allMatches: boolean) {
     if (!preview || !previewField.current) return;
     const { selectionStart, selectionEnd } = previewField.current;
-    if (selectionStart === selectionEnd || !confirmSourceChange()) return;
+    if (selectionStart === selectionEnd) return;
 
     const selectedText = preview.text.slice(selectionStart, selectionEnd);
     const starts = [selectionStart];
@@ -414,13 +480,13 @@ export default function Home() {
   }
 
   function undoMask() {
-    if (previewHistory.length < 2 || !confirmSourceChange()) return;
+    if (previewHistory.length < 2) return;
     setPreviewHistory(previewHistory.slice(0, -1));
     setMaskedLines(undefined);
     previewField.current?.focus({ preventScroll: true });
     previewField.current?.setSelectionRange(0, 0);
     setHasSelection(false);
-    invalidateReport("Last masking action undone. Generate a fresh local draft.");
+    invalidateReport("Last masking action undone.");
   }
 
   function updateSelection({ currentTarget }: { currentTarget: HTMLTextAreaElement }) {
@@ -428,22 +494,39 @@ export default function Home() {
   }
 
   function jumpToEvidence(line: EvidenceLine) {
-    const field = previewField.current;
-    if (!field || !preview) return;
+    if (!preview) return;
     const start = preview.logsStart + line.start;
-    field.focus();
-    field.setSelectionRange(start, start + line.text.length);
-    setHasSelection(Boolean(line.text));
-    field.scrollTop = (preview.text.slice(0, start).split("\n").length - 1) * parseFloat(getComputedStyle(field).lineHeight);
+    goTo("mask", "redaction-preview");
+    requestAnimationFrame(() => {
+      const field = previewField.current;
+      if (!field) return;
+      field.setSelectionRange(start, start + line.text.length);
+      setHasSelection(Boolean(line.text));
+      field.scrollTop = (preview.text.slice(0, start).split("\n").length - 1) * parseFloat(getComputedStyle(field).lineHeight);
+    });
+  }
+
+  function markDraftReviewed() {
+    if (!sourceReviewed) return;
+    setDraftSourceVersion(inputVersion.current);
+    requestAnimationFrame(() => moreActions.current?.querySelector("summary")?.focus());
+  }
+
+  function chooseFixContext(context: typeof fixContext) {
+    setFixContext(context);
+    setFixResult(null);
+    setPrCandidate(null);
+    setFixFeedback("");
   }
 
   function openCloudReview(kind: "polish" | "fix") {
-    if (!online || !draft?.trim() || isGenerating || polishInProgress.current) return;
-    const github = kind === "fix" ? githubSource ?? undefined : undefined;
-    const path = github?.path ?? fixPath.trim();
-    if (kind === "fix" && (!canSuggestFix || !validFixPath(path))) return;
+    if (stage !== "draft" || !sourceReviewed || draftOutdated ||
+        !online || !draft?.trim() || isGenerating || polishInProgress.current) return;
+    const github = kind === "fix" && fixContext === "github" ? githubSource ?? undefined : undefined;
+    const path = github?.path ?? (fixContext === "paste" ? fixPath.trim() : "");
+    if (kind === "fix" && (!canSuggestFix || !validFixPath(path) || (fixContext === "github" && !github))) return;
 
-    const excerpt = github?.excerpt ?? fixExcerpt;
+    const excerpt = github?.excerpt ?? (fixContext === "paste" ? fixExcerpt : "");
     const source = kind === "fix" && excerpt.trim()
       ? { path, excerpt: redactLogs(excerpt).replace(/\r\n?/g, "\n") }
       : undefined;
@@ -502,7 +585,7 @@ export default function Home() {
 
   async function sendCloudReview() {
     if (
-      !navigator.onLine ||
+      stage !== "draft" || !sourceReviewed || draftOutdated || !navigator.onLine ||
       cloudReview === null ||
       !cloudReview.text.trim() ||
       cloudReview.version !== draftVersion.current ||
@@ -583,7 +666,7 @@ export default function Home() {
   }
 
   async function generateDraft() {
-    if (!preview || generationInProgress.current || polishInProgress.current) return;
+    if (stage !== "draft" || !sourceReviewed || !preview || generationInProgress.current || polishInProgress.current) return;
     if (!("LanguageModel" in globalThis)) {
       setDraftError("Chrome’s on-device model is unavailable in this browser. Write the report manually or try a supported desktop Chrome.");
       return;
@@ -675,10 +758,11 @@ export default function Home() {
           markdown.slice(openQuestionsIndex),
         ].join("\n\n"),
       );
+      setDraftSourceVersion(inputVersion.current);
       setDraftSource("Generated on-device");
       setLocalDraftGeneration((generation) => generation + 1);
       requestAnimationFrame(() => {
-        if (document.activeElement === document.body) document.getElementById("issue-heading")?.focus();
+        if (document.activeElement === document.body) document.getElementById("draft-stage-heading")?.focus();
       });
     } catch {
       if (isCurrent()) {
@@ -706,90 +790,93 @@ export default function Home() {
         <div className="header-tools">
           <span className="demo-tag">#BuildHybridAI</span>
           {!online && <span className="offline-label" role="status">Offline</span>}
-          <a className="button" href="#saved-drafts-heading">Saved drafts <span aria-hidden="true">↓</span></a>
+          <button type="button" aria-expanded={showSaved} aria-controls="workspace-saved-drafts" onClick={() => {
+            setShowSaved(!showSaved);
+            if (!showSaved) requestAnimationFrame(() => document.getElementById("saved-drafts-heading")?.focus());
+          }}>Saved drafts</button>
         </div>
       </header>
 
-      <div className={`workspace-grid${!logs && !draft ? " fresh-workspace" : ""}`}>
-        <section className="panel" aria-labelledby="input-heading">
-          <div className="panel-header">
-            <h2 id="input-heading">Source material</h2>
+      <nav className="workflow" aria-label="Report workflow">
+        <ol>
+          {workflow.map(([key, label], index) => {
+            const allowed = key === "logs" || (key === "mask" && preview) || (key === "draft" && sourceReviewed);
+            return (
+              <li key={key} aria-current={key === stage ? "step" : undefined}>
+                <button type="button" disabled={!allowed || key === stage} onClick={() => goTo(key)}>
+                  <span className="step-number" aria-hidden="true">{index < currentStage ? "✓" : index + 1}</span>
+                  {label}
+                </button>
+              </li>
+            );
+          })}
+        </ol>
+      </nav>
+
+      <section className="panel stage-card" hidden={stage !== "logs"} aria-labelledby="logs-stage-heading">
+        <div className="stage-heading">
+          <span className="stage-icon" aria-hidden="true">›_</span>
+          <div><h2 id="logs-stage-heading" tabIndex={-1}>Add logs</h2>
+            <p>Turn a failing run into a clear issue report.</p></div>
+        </div>
+        <div className="panel-body flow stage-body">
+          <div className="input-heading">
+            <label htmlFor="logs">Developer logs</label>
             <details ref={exampleMenu} className="disclosure example-menu" onKeyDown={(event) => {
               if (event.key === "Escape" && event.currentTarget.open) {
                 event.currentTarget.open = false;
                 event.currentTarget.querySelector("summary")?.focus();
               }
             }}>
-              <summary className="button">Try an example</summary>
+              <summary className="text-action">Try an example</summary>
               <div className="disclosure-options">
                 <button type="button" onClick={() => loadSample(checkoutLogs, "Checkout", checkoutNotes)}>Checkout</button>
                 <button type="button" onClick={() => loadSample(csvLogs, "CSV import")}>CSV import</button>
               </div>
             </details>
           </div>
-          <div className="panel-body flow">
-            <div className="transcript">
-              <label className="transcript-header" htmlFor="logs"><span aria-hidden="true">&gt;</span>Developer logs</label>
-              <textarea id="logs" rows={5} placeholder="Paste request logs or load the checkout example." value={logs}
-                onChange={(event) => {
-                  if (!confirmSourceChange()) return;
-                  setLogs(event.target.value);
-                  invalidateInputs(preview ? "Logs changed. Preview redaction again." : "");
-                }} />
-            </div>
-            <LogFileImport sourceVersion={inputVersion} onImport={(text, filename) => {
-              if (!confirmSourceChange(true)) return;
-              setLogs(text);
-              invalidateInputs(`${filename} loaded. Preview redaction before drafting.`);
-              focusPreviewButton();
+          <textarea id="logs" className="log-input" rows={8} placeholder="Paste request logs here…" value={logs}
+            onChange={(event) => {
+              setLogs(event.target.value);
+              invalidateInputs(preview ? "Logs changed. Preview redaction again." : "");
             }} />
+          <LogFileImport sourceVersion={inputVersion} onImport={(text, filename) => {
+            if (!confirmSourceReplacement()) return;
+            setLogs(text);
+            invalidateInputs(`${filename} loaded. Preview redaction before drafting.`);
+            goTo("logs", "preview-redaction-action");
+          }} />
+          <details className="context-panel">
+            <summary>Add context</summary>
             <div className="field">
-              <label htmlFor="notes">Reproduction notes <span className="muted">(optional)</span></label>
-              <textarea id="notes" rows={2} placeholder="Enter one action per line." value={notes}
+              <label htmlFor="notes">Reproduction notes</label>
+              <textarea id="notes" rows={3} placeholder="Enter one action per line." value={notes}
                 onChange={(event) => {
-                  if (!confirmSourceChange()) return;
                   setNotes(event.target.value);
                   invalidateInputs(preview ? "Notes changed. Preview redaction again." : "");
                 }} />
+              <label htmlFor="baseline-logs">Baseline logs</label>
+              <textarea id="baseline-logs" rows={3} placeholder="Paste logs from a working run." value={baseline}
+                onChange={(event) => {
+                  setBaseline(event.target.value);
+                  invalidateInputs(preview ? "Baseline changed. Preview redaction again." : "");
+                }} />
             </div>
-            <details className="baseline-input">
-              <summary>Add baseline logs (optional)</summary>
-              <div className="field">
-                <label htmlFor="baseline-logs">Baseline logs</label>
-                <textarea id="baseline-logs" rows={5} placeholder="Paste logs from a working run." value={baseline}
-                  onChange={(event) => {
-                    if (!confirmSourceChange()) return;
-                    setBaseline(event.target.value);
-                    invalidateInputs(preview ? "Baseline changed. Preview redaction again." : "");
-                  }} />
-              </div>
-            </details>
-            {!preview && <button ref={previewButton} className="primary" type="button" disabled={!logs.trim()} onClick={() => {
-              const redactedLogs = redactLogs(logs).replace(/\r\n?/g, "\n");
-              const redactedNotes = redactLogs(notes).replace(/\r\n?/g, "\n").trim();
-              const redactedBaseline = redactLogs(baseline).replace(/\r\n?/g, "\n");
-              const hasBaseline = Boolean(redactedBaseline.trim());
-              const heading = hasBaseline ? "Failing logs:\n" : redactedNotes ? "Developer logs:\n" : "";
-              let text = heading + redactedLogs;
-              let baselineRange: SourcePreview["baselineRange"] = null;
-              if (hasBaseline) {
-                text += "\n\nBaseline logs:\n";
-                baselineRange = { start: text.length, end: text.length + redactedBaseline.length };
-                text += redactedBaseline;
-              }
-              if (redactedNotes) text += "\n\nReproduction notes:\n";
-              setPreviewHistory([{
-                text: text + redactedNotes,
-                logsStart: heading.length,
-                logsEnd: heading.length + redactedLogs.length,
-                notesStart: redactedNotes ? text.length : null,
-                baselineRange,
-                maskCount: 0,
-              }]);
-              setInputStatus("Redaction preview ready.");
-              requestAnimationFrame(() => previewField.current?.focus({ preventScroll: true }));
-            }}>Preview redaction</button>}
-            <p className="muted status source-status" role="status">{inputStatus}</p>
+          </details>
+          <div className="stage-footer">
+            <p role="status" className="muted status">{inputStatus}</p>
+            <button id="preview-redaction-action" ref={previewButton} className="primary" type="button" disabled={!logs.trim()} onClick={previewRedaction}>Preview redaction <span aria-hidden="true">→</span></button>
+          </div>
+        </div>
+      </section>
+
+      <section className="panel stage-card" hidden={stage !== "mask"} aria-labelledby="mask-stage-heading">
+        <div className="stage-heading">
+          <span className="stage-icon amber" aria-hidden="true">▧</span>
+          <div><h2 id="mask-stage-heading" tabIndex={-1}>Review &amp; mask</h2>
+            <p>Check what will go into your draft.</p></div>
+        </div>
+        <div className="panel-body flow stage-body">
             {preview && (
               <section className="flow compact" aria-labelledby="preview-heading">
                 <div className="preview-heading">
@@ -821,18 +908,22 @@ export default function Home() {
                       }
                     }} />
                 </div>
-                <div className="actions">
-                  <button type="button" disabled={!hasSelection} onClick={() => maskSelection(false)}>Mask selection</button>
-                  <button type="button" disabled={!hasSelection} onClick={() => maskSelection(true)}>Mask all matches</button>
-                  <button type="button" disabled={previewHistory.length < 2} onClick={undoMask}>Undo last mask</button>
-                </div>
+                {(hasSelection || previewHistory.length > 1) && (
+                  <div className="actions">
+                    {hasSelection && <>
+                      <button type="button" onClick={() => maskSelection(false)}>Mask selection</button>
+                      <button type="button" onClick={() => maskSelection(true)}>Mask all matches</button>
+                    </>}
+                    {previewHistory.length > 1 && <button type="button" onClick={undoMask}>Undo</button>}
+                  </div>
+                )}
+                <p role="status" className="muted status">{inputStatus}</p>
                 {preview.baselineRange && (
                   <section className="flow baseline-comparison" aria-labelledby="comparison-heading">
                     <h3 id="comparison-heading">Baseline vs. failing logs</h3>
                     <RunComparison comparison={comparison} />
                     <label className="comparison-option">
                       <input type="checkbox" checked={includeComparison} onChange={(event) => {
-                        if (!confirmSourceChange()) return;
                         setIncludeComparison(event.target.checked);
                         invalidateReport(event.target.checked
                           ? "The redacted comparison will be included in the next local draft."
@@ -844,12 +935,29 @@ export default function Home() {
                 )}
               </section>
             )}
+          <div className="stage-footer">
+            <button type="button" className="text-action" onClick={() => goTo("logs")}>← Back to logs</button>
+            <button type="button" className="primary" onClick={finishMasking}>Done masking <span aria-hidden="true">→</span></button>
           </div>
-        </section>
+        </div>
+      </section>
 
-        <section className="panel issue-panel" aria-labelledby="issue-heading">
+      <div className="workspace-grid draft-workspace" hidden={stage !== "draft"}>
+        <aside className="panel source-summary" aria-labelledby="source-summary-heading">
+          <div className="panel-body flow compact">
+            <h2 id="source-summary-heading">Redacted source</h2>
+            <p className="source-label">✓ Masks reviewed</p>
+            <p className="muted">{previewLogs?.split("\n").length ?? 0} log lines · {preview?.maskCount ?? 0} manual {preview?.maskCount === 1 ? "mask" : "masks"}</p>
+            <details>
+              <summary>View redacted transcript</summary>
+              <pre className="source-preview" tabIndex={0}>{preview?.text}</pre>
+            </details>
+            <button type="button" className="text-action" onClick={() => goTo("mask")}>← Back to masking</button>
+          </div>
+        </aside>
+        <section className="panel issue-panel" aria-labelledby="draft-stage-heading">
           <div className="panel-header">
-            <h2 id="issue-heading" tabIndex={-1}>Issue report</h2>
+            <h2 id="draft-stage-heading" tabIndex={-1}>Draft report</h2>
             {draft !== null && <span className="source-label" role="status">{draftSource}</span>}
           </div>
           <div className="panel-body flow">
@@ -871,38 +979,29 @@ export default function Home() {
                 <ReportDiff approved={candidate.approved} candidate={candidate.markdown} />
               </section>
             )}
-            {draft === null && !logs.trim() && (
-              <div className="editor-empty">
+            {draft === null && (
+              <div className="draft-start flow">
                 <div className="desk-illustration" aria-hidden="true">
-                  <span className="desk-log-lines" />
-                  <span className="desk-arrow" />
-                  <span className="desk-issue-page" />
+                  <span className="desk-log-lines" /><span className="desk-arrow" /><span className="desk-issue-page" />
                 </div>
-                <h3>Turn checkout logs into an issue</h3>
-                <button className="primary" type="button" onClick={() => loadSample(checkoutLogs, "Checkout", checkoutNotes)}>
-                  Try the checkout example
-                </button>
+                <div><h3>Make an issue from your logs</h3><p className="muted">Generate a draft on this device, then edit it before sharing.</p></div>
+                <div className="actions">
+                  <button className="primary" type="button" disabled={!sourceReviewed || isGenerating || isPolishing}
+                    onClick={generateDraft}>Generate draft locally</button>
+                  <button className="text-action" type="button" onClick={writeManually}>Write manually</button>
+                </div>
               </div>
             )}
-            <div className="actions">
-              {draft === null || isGenerating ? (
-                <button className="primary" type="button" disabled={!preview || isGenerating || isPolishing}
-                  aria-describedby={!preview ? "local-draft-help" : undefined} onClick={generateDraft}>
-                  Generate draft locally
-                </button>
-              ) : (
-                <>
-                  <button ref={cloudTrigger} className={candidate ? undefined : "primary"} type="button"
-                    aria-disabled={!online || !draft.trim() || isPolishing}
-                    aria-haspopup="dialog" onClick={() => openCloudReview("polish")}>
-                    {cloudTask === "polish" ? "Polishing in cloud…" : "Review for cloud"}
-                  </button>
-                  <button type="button" disabled={!preview || isPolishing} aria-describedby={!preview ? "local-draft-help" : undefined}
-                    onClick={generateDraft}>{draftSource === "Written manually" ? "Generate draft locally" : "Regenerate locally"}</button>
-                </>
-              )}
-            </div>
-            {!preview && <p className="muted" id="local-draft-help">Preview redaction first.</p>}
+            {draftOutdated && (
+              <div className="outdated-notice flow compact" role="status">
+                <strong>Draft needs review</strong>
+                <p>Your edits are intact. Compare the draft with the updated source and remove sensitive or outdated details before continuing.</p>
+                <div className="actions">
+                  <button type="button" onClick={markDraftReviewed}>Mark draft reviewed</button>
+                  <button type="button" disabled={isGenerating || isPolishing} onClick={generateDraft}>Regenerate locally</button>
+                </div>
+              </div>
+            )}
             {localStage === "preparing" && (
               <div className="flow compact">
                 <p className="muted" role="status">
@@ -916,16 +1015,51 @@ export default function Home() {
             {cloudTask && <p className="muted" role="status">{cloudTask === "fix"
               ? "Preparing fix guidance in the cloud…"
               : "Polishing the approved draft in the cloud…"}</p>}
-            {draft !== null && canSuggestFix && (
+            {polishError && <p role="alert">{polishError}</p>}
+            {draft !== null && (
+              <div key={localDraftGeneration} className={draftSource === "Generated on-device" ? "report-reveal" : undefined}>
+                <MarkdownEditor id="issue-draft" label="Issue draft" markdown={draft} onChange={updateDraft}
+                  sourceLogs={previewLogs} onJumpToEvidence={jumpToEvidence} actions={(
+                    <div className="actions editor-actions">
+                      <SaveDraftButton primary reviewRequired={draftOutdated} markdown={draft} onSaved={(text) => {
+                        if (sourceVersion === inputVersion.current) savedMarkdown.current = { source: sourceVersion, text };
+                        refreshSavedDrafts();
+                      }} />
+                      <ReportExport markdown={draft} />
+                      <details className="disclosure more-actions" ref={moreActions}>
+                        <summary className="button">More actions</summary>
+                        <div className="disclosure-options">
+                          <button type="button" ref={cloudTrigger} disabled={!online || !draft.trim() || isPolishing || isGenerating || draftOutdated}
+                            aria-haspopup="dialog" onClick={() => openCloudReview("polish")}>Polish in cloud</button>
+                          <button type="button" disabled={!canSuggestFix || draftOutdated} onClick={() => {
+                            setFixOpen(true);
+                            if (moreActions.current) moreActions.current.open = false;
+                            requestAnimationFrame(() => document.getElementById("suggested-fix-heading")?.focus());
+                          }}>Suggest a fix</button>
+                          <button type="button" disabled={isPolishing || isGenerating} onClick={generateDraft}>Regenerate locally</button>
+                        </div>
+                      </details>
+                    </div>
+                  )} />
+              </div>
+            )}
+            {draft !== null && canSuggestFix && fixOpen && !draftOutdated && (
               <section className="flow fix-panel" aria-labelledby="suggested-fix-heading">
-                <h3 id="suggested-fix-heading">Suggested fix</h3>
-                <GitHubDraftPr candidate={prCandidate} source={githubSource} busy={!online || isPolishing || isGenerating}
-                  onSource={(source) => {
-                    updateDraft(activeMarkdown.current);
-                    setGithubSource(source);
-                  }} />
-                {!githubSource && <details className="flow compact">
-                  <summary>Add a source excerpt (optional)</summary>
+                <h3 id="suggested-fix-heading" tabIndex={-1}>Suggest a fix</h3>
+                <fieldset className="flow compact fix-context">
+                  <legend>Code context</legend>
+                  <label><input type="radio" name="fix-context" checked={fixContext === "logs"} disabled={isPolishing} onChange={() => chooseFixContext("logs")} /> Logs only</label>
+                  <label><input type="radio" name="fix-context" checked={fixContext === "paste"} disabled={isPolishing} onChange={() => chooseFixContext("paste")} /> Paste a code excerpt</label>
+                  <label><input type="radio" name="fix-context" checked={fixContext === "github"} disabled={isPolishing} onChange={() => chooseFixContext("github")} /> GitHub file</label>
+                </fieldset>
+                <div hidden={fixContext !== "github"}>
+                  <GitHubDraftPr candidate={prCandidate} source={githubSource} busy={!online || isPolishing || isGenerating}
+                    onSource={(source) => {
+                      updateDraft(activeMarkdown.current);
+                      setGithubSource(source);
+                    }} />
+                </div>
+                {fixContext === "paste" && (
                   <div className="field">
                     <label htmlFor="fix-path">Repository-relative file path</label>
                     <input id="fix-path" type="text" value={fixPath} disabled={isPolishing} maxLength={240}
@@ -942,10 +1076,12 @@ export default function Home() {
                         setFixResult(null);
                       }} />
                   </div>
-                </details>}
+                )}
                 <button type="button" ref={fixTrigger} aria-haspopup="dialog"
-                  disabled={!online || isGenerating || isPolishing || (!githubSource && !validFixPath(fixPath.trim()))}
-                  onClick={() => openCloudReview("fix")}>Suggest a fix</button>
+                  disabled={!online || isGenerating || isPolishing ||
+                    (fixContext === "github" && !githubSource) ||
+                    (fixContext === "paste" && (!fixExcerpt.trim() || !validFixPath(fixPath.trim())))}
+                  onClick={() => openCloudReview("fix")}>Review fix request</button>
                 {fixResult && (
                   <section className="flow compact" aria-labelledby="fix-result-heading">
                     <h4 id="fix-result-heading" ref={fixHeading} tabIndex={-1}>Suggested fix for review</h4>
@@ -975,28 +1111,13 @@ export default function Home() {
                 )}
               </section>
             )}
-            {polishError && <p role="alert">{polishError}</p>}
-            {draft !== null ? (
-              <div key={localDraftGeneration} className={draftSource === "Generated on-device" ? "report-reveal" : undefined}>
-                <MarkdownEditor id="issue-draft" label="Issue draft" markdown={draft} onChange={updateDraft}
-                  sourceLogs={previewLogs} onJumpToEvidence={jumpToEvidence} actions={(
-                    <div className="actions editor-actions">
-                      <SaveDraftButton markdown={draft} onSaved={(text) => {
-                        if (sourceVersion === inputVersion.current) savedMarkdown.current = { source: sourceVersion, text };
-                        refreshSavedDrafts();
-                      }} />
-                      <ReportExport markdown={draft} />
-                    </div>
-                  )} />
-              </div>
-            ) : (
-              <button type="button" onClick={writeManually}>Write report manually</button>
-            )}
           </div>
         </section>
       </div>
 
-      <SavedDrafts refreshVersion={savedDraftsVersion} onSaved={refreshSavedDrafts} />
+      <div id="workspace-saved-drafts" hidden={!showSaved}>
+        <SavedDrafts refreshVersion={savedDraftsVersion} onSaved={refreshSavedDrafts} />
+      </div>
 
       {process.env.NODE_ENV === "development" && (
         <details className="diagnostics">

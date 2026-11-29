@@ -6,10 +6,10 @@ The on-device draft uses only the redaction preview and runs without a cloud fal
 
 ## Try Handoff
 
-1. In **Issue report**, click **Try the checkout example**. Handoff fills in the synthetic logs and three reproduction steps. Click **Preview redaction** to see the automatic hostname and bearer-token masks.
-2. In the preview, select `demo_customer_8427` and click **Mask all matches**. Check that the original ID is gone from the preview.
-3. Once Chrome’s on-device model is downloaded, keep Handoff open, turn off Wi-Fi, and click **Generate draft locally**. For a first download, keep Wi-Fi on while Chrome prepares the model. Check the draft for `504`, `409 ORDER_ALREADY_EXISTS`, all three steps, and the redaction placeholders. If the model is unavailable, choose **Write report manually** to open a blank Markdown template.
-4. Reconnect, click **Review for cloud**, and read **What will be sent**. Try **Cancel** first, then reopen the review and choose **Send to cloud** when you’re ready.
+1. Under **Add logs**, open **Try an example** and choose **Checkout**. Handoff fills in the synthetic logs and three reproduction steps. Click **Preview redaction** to see the automatic hostname and bearer-token masks.
+2. In the preview, select `demo_customer_8427` and click **Mask all matches**. Check that the original ID is gone from the preview, then click **Done masking**.
+3. Once Chrome’s on-device model is downloaded, keep Handoff open, turn off Wi-Fi, and click **Generate draft locally**. For a first download, keep Wi-Fi on while Chrome prepares the model. Check the draft for `504`, `409 ORDER_ALREADY_EXISTS`, all three steps, and the redaction placeholders. If the model is unavailable, choose **Write manually** to open a blank Markdown template.
+4. Reconnect, choose **More actions → Polish in cloud**, and read **What will be sent**. Try **Cancel** first, then reopen the review and choose **Send to cloud** when you’re ready.
 5. Inspect the cloud diff and click **Accept polished draft**. Click **Save draft**, reload the page, and reopen the report under **Saved drafts** in the same browser profile.
 
 ![Checkout diff showing the review buttons and redacted log evidence](docs/checkout-cloud-diff.png)
@@ -62,4 +62,4 @@ If your sandbox blocks Turbopack from binding a local worker port, run `npm run 
 
 Configure a GitHub App with **Contents** and **Pull requests** read/write permissions and install it on the selected repository. Set the App callback URL to `<HANDOFF_GITHUB_ORIGIN>/api/github/auth`. Fill in the optional GitHub variables from `.env.example` on the server. Use the exact Handoff origin without a trailing slash. The private key may contain literal PEM newlines or escaped `\n` sequences.
 
-In **Suggested fix**, sign in with GitHub in the new tab, return to the editor, and check access. Choose a base branch and file path, then fetch the file. The first version supports one configured repository and a single UTF-8 source file up to 24 KB. Approve the redacted cloud payload, review the exact draft PR, and confirm **Open draft PR**. The PR labels the regression test as proposed. If the base moves, fetch it again and regenerate the patch.
+Under **More actions → Suggest a fix**, choose **GitHub file** and sign in in the new tab, return to the editor, and check access. Choose a base branch and file path, then fetch the file. The first version supports one configured repository and a single UTF-8 source file up to 24 KB. Approve the redacted cloud payload, review the exact draft PR, and confirm **Open draft PR**. The PR labels the regression test as proposed. If the base moves, fetch it again and regenerate the patch.

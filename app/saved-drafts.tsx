@@ -69,10 +69,14 @@ export function SaveDraftButton({
   markdown,
   onSaved,
   draftId,
+  primary = false,
+  reviewRequired = false,
 }: {
   markdown: string;
   onSaved: (markdown: string) => void;
   draftId?: string;
+  primary?: boolean;
+  reviewRequired?: boolean;
 }) {
   const online = useOnline();
   const [status, setStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
@@ -81,7 +85,7 @@ export function SaveDraftButton({
   const newDraftId = useRef<string | undefined>(undefined);
 
   async function save() {
-    if (!isOnline() || saving.current || !markdown.trim()) {
+    if (reviewRequired || !isOnline() || saving.current || !markdown.trim()) {
       return;
     }
 
@@ -118,7 +122,8 @@ export function SaveDraftButton({
     <div className="action-item">
       <button
         type="button"
-        disabled={!online || status === "saving" || !markdown.trim()}
+        className={primary ? "primary" : undefined}
+        disabled={reviewRequired || !online || status === "saving" || !markdown.trim()}
         onClick={save}
       >
         {status === "saving" ? "Saving…" : "Save draft"}

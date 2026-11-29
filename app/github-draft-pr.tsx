@@ -9,12 +9,18 @@ export type DraftPrCandidate = Pick<GitHubSource, "base" | "sha" | "path" | "rep
   patch: string;
 };
 
+class GitHubRequestError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
 async function requestGitHub<T>(body: object): Promise<T> {
   const response = await fetch("/api/github", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error || "GitHub is unavailable.");
+  if (!response.ok) throw new GitHubRequestError(result.error || "GitHub is unavailable.", response.status);
   return result as T;
 }
 
@@ -50,6 +56,7 @@ export function GitHubDraftPr({ candidate, source, onSource, busy }: {
     try {
       await action();
     } catch (failure) {
+      if (failure instanceof GitHubRequestError && failure.status === 401) setAccount(undefined);
       setError(failure instanceof Error ? failure.message : "GitHub is unavailable.");
     } finally {
       actionInProgress.current = false;
@@ -58,17 +65,16 @@ export function GitHubDraftPr({ candidate, source, onSource, busy }: {
   }
 
   return (
-    <details className="github-draft flow compact" open={source ? true : undefined}>
-      <summary>Draft pull request on GitHub</summary>
+    <div className="github-draft flow compact">
       <div className="flow compact">
-        <div className="actions">
+        {!account && <div className="actions">
           <a className="button" href="/api/github/auth?start=1" target="_blank" rel="noopener noreferrer">Sign in with GitHub (new tab)</a>
           <button type="button" disabled={busy || pending} onClick={() => void perform(async () => {
             const status = await requestGitHub<{ login: string; repository: string; base: string }>({ action: "status" });
             setAccount(status);
             setBase((value) => value || status.base);
           })}>Check GitHub access</button>
-        </div>
+        </div>}
         {account && (
           <>
             <p>Signed in as <strong>{account.login}</strong> for <strong>{account.repository}</strong>.</p>
@@ -86,12 +92,12 @@ export function GitHubDraftPr({ candidate, source, onSource, busy }: {
                 setUrl("");
                 onSource(fetched);
               })}>Fetch GitHub file</button>
-              {source && <button type="button" disabled={busy || pending} onClick={() => onSource(null)}>Use pasted excerpt instead</button>}
+              {source && <button type="button" disabled={busy || pending} onClick={() => onSource(null)}>Clear fetched file</button>}
             </div>
           </>
         )}
         {source && <p role="status">Using <code>{source.path}</code> from <strong>{source.repository}</strong> on <code>{source.base}</code> at <code>{source.sha.slice(0, 8)}</code>. Choose Suggest a fix to review it before sending.</p>}
-        {candidate && !url && (
+        {account && candidate && source?.base === base.trim() && source.path === path.trim() && !url && (
           <button type="button" ref={reviewTrigger} disabled={pending || busy} onClick={() => void perform(async () => {
             const details = await requestGitHub<PullReview>({ ...candidate, issue, action: "review" });
             setReview({ details, candidate, issue });
@@ -131,6 +137,6 @@ export function GitHubDraftPr({ candidate, source, onSource, busy }: {
           </>
         )}
       </dialog>
-    </details>
+    </div>
   );
 }

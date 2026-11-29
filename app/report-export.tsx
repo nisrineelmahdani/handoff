@@ -28,10 +28,10 @@ export function ReportExport({ markdown }: { markdown: string }) {
 
   return (
     <div className="actions">
-      <button type="button" disabled={!markdown.trim()} onClick={() => copy(markdown, "Copied Markdown.")}>Copy Markdown</button>
       <details className="disclosure export-menu">
         <summary className="button">Export</summary>
         <div className="disclosure-options">
+          <button type="button" disabled={!markdown.trim()} onClick={() => copy(markdown, "Copied Markdown.")}>Copy Markdown</button>
           <button type="button" disabled={!markdown.trim()} onClick={() => copy(reportTitle(markdown), "Copied title.")}>Copy title</button>
           <button type="button" disabled={!reportBody(markdown)} onClick={() => copy(reportBody(markdown), "Copied issue body.")}>Copy issue body</button>
           <button type="button" disabled={!markdown.trim()} onClick={download}>Download Markdown</button>
