@@ -1,0 +1,3 @@
+POST /api/profile → 500
+Profile handler input: profile=null
+TypeError: Cannot read properties of null (reading 'displayName')
