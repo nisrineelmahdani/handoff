@@ -822,6 +822,7 @@ export default function Home() {
           <p className="tagline"><strong>The Issue Desk</strong> <span>From raw logs to a shareable issue.</span></p>
         </div>
         <div className="header-tools">
+          <a className="button" href="/pipeline">Resolution lab</a>
           <span className="demo-tag">#BuildHybridAI</span>
           {!online && <span className="offline-label" role="status">Offline</span>}
           <button type="button" aria-expanded={showSaved} aria-controls="workspace-saved-drafts" onClick={() => {

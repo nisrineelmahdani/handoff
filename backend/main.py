@@ -4,10 +4,12 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
 from .github.routes import router
+from .pipeline.views import router as pipeline_router
 from .issues import issue_link
 
 app = FastAPI(title="Handoff", docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(router)
+app.include_router(pipeline_router)
 
 
 @app.get("/health")
