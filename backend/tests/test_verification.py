@@ -112,3 +112,56 @@ def test_invalid_dispatch_writes_inconclusive_artifact(tmp_path, monkeypatch):
     assert json.loads(body)["status"] == "inconclusive"
     assert "inconclusive" in Path("summary").read_text()
     assert "secret-test-marker" not in body
+
+
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_dispatch_evidence(tmp_path, monkeypatch, suite, interrupted):
+    import base64
+    import json
+    from http.client import IncompleteRead
+
+    from backend.verification.github import GitHub, SOURCE, TEST, main
+
+    if not interrupted and not os.getenv("DEMO_SOURCES"):
+        pytest.skip("Requires pinned demo blobs")
+    root = Path(os.getenv("DEMO_SOURCES", ".")).resolve()
+    monkeypatch.chdir(tmp_path)
+    for key, value in {
+        "GITHUB_REPOSITORY_ID": "10", "BASE": TARGET["base"], "HEAD_SHA": TARGET["head"],
+        "GITHUB_SHA": "c" * 40, "GITHUB_RUN_ID": "9", "GITHUB_RUN_ATTEMPT": "2",
+        "GITHUB_REPOSITORY": "owner/repo", "PR": "2", "GH_TOKEN": "secret-test-marker",
+        "GITHUB_STEP_SUMMARY": "summary",
+    }.items():
+        monkeypatch.setenv(key, value)
+
+    reads = []
+
+    def get(self, path):
+        if interrupted:
+            raise IncompleteRead(b"secret-test-marker")
+        if path == "/pulls/2":
+            reads.append(path)
+            return PR
+        blob = {
+            f"/contents/{SOURCE}?ref={TARGET['base']}": (root / "before/webhook.mjs").read_bytes(),
+            f"/contents/{SOURCE}?ref={TARGET['head']}": (root / "after/webhook.mjs").read_bytes(),
+            f"/contents/{TEST}?ref={TARGET['head']}": suite,
+        }[path]
+        return {"type": "file", "encoding": "base64", "size": len(blob),
+                "content": base64.encodebytes(blob).decode()}
+
+    monkeypatch.setattr(GitHub, "get", get)
+    assert main() == int(interrupted)
+    body = Path("verify-fix-evidence.json").read_text()
+    summary = Path("summary").read_text()
+    assert "secret-test-marker" not in body + summary
+    artifact = json.loads(body)
+    assert artifact.items() >= (TARGET | {"version": 1, "run": "9", "attempt": "2",
+                                          "workflowSha": "c" * 40, "testPath": TEST}).items()
+    status = "inconclusive" if interrupted else "verified"
+    assert artifact["status"] == status and status in summary
+    if not interrupted:
+        assert len(reads) == 2
+        assert artifact["testSha256"] == CONTRACT
+        assert artifact["before"]["records"] == 2
+        assert artifact["after"]["records"] == 1

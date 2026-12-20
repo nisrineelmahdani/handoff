@@ -4,6 +4,7 @@ import base64
 import json
 import os
 import re
+from http.client import HTTPException
 from pathlib import Path
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -50,7 +51,7 @@ def matches_revision(pr, target):
 
 
 def evaluate(api, target):
-    if target["number"] < 1 or not all(re.fullmatch("[a-f0-9]{40}", target[k]) for k in ("base", "head")):
+    if not 1 <= target["number"] <= 2**53 - 1 or not all(re.fullmatch("[a-f0-9]{40}", target[k]) for k in ("base", "head")):
         raise ValueError("Invalid revision")
     path = f"/pulls/{target['number']}"
     if not matches_revision(api.get(path), target):
@@ -70,7 +71,7 @@ def main():
     try:
         evidence["number"] = int(env["PR"])
         result = evaluate(GitHub(env["GITHUB_REPOSITORY"], env["GH_TOKEN"]), evidence)
-    except (OSError, ValueError, KeyError, TypeError):
+    except (HTTPException, OSError, ValueError, KeyError, TypeError):
         result = {"status": "inconclusive", "reason": "Could not validate the PR and its files."}
     body = json.dumps(evidence | result, indent=2)
     Path("verify-fix-evidence.json").write_text(body)
