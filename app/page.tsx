@@ -1,5 +1,6 @@
 "use client";
 
+import { redactLogs } from "./redaction";
 import { Fragment, useRef, useState } from "react";
 import Image from "next/image";
 import { initializeApp } from "firebase/app";
@@ -63,7 +64,7 @@ CSV import failed at row 17: INVALID_DATE (Expected YYYY-MM-DD)
 Email: demo.import@example.test`;
 
 const manualMask = "[MANUALLY_REDACTED]";
-const redactionTokens = /(\[(?:MANUALLY_REDACTED|INTERNAL_HOST|REDACTED_TOKEN)\])/g;
+const redactionTokens = /(\[(?:MANUALLY_REDACTED|INTERNAL_HOST|REDACTED_(?:TOKEN|KEY|EMAIL|IP))\])/g;
 
 type SourcePreview = {
   text: string;
@@ -171,16 +172,20 @@ async function testLocalAI() {
   }
 }
 
-function redactLogs(text: string): string {
-  return text
-    .replace(
-      /^([ \t]*Host:[ \t]*)[a-z0-9.-]+\.internal\.example(?=[: \t\r\n]|$)/gim,
-      "$1[INTERNAL_HOST]",
-    )
-    .replace(
-      /^([ \t]*Authorization:[ \t]*Bearer[ \t]+)\S+/gim,
-      "$1[REDACTED_TOKEN]",
-    );
+async function localPreview(logs: string, baseline: string, notes: string) {
+  const worker = new Worker("/incident-worker.mjs", { type: "module" });
+  let timer: number | undefined;
+  try {
+    return await new Promise<SourcePreview>((resolve, reject) => {
+      timer = window.setTimeout(reject, 45000);
+      worker.onerror = () => reject();
+      worker.onmessage = ({ data }) => data ? resolve(data) : reject();
+      worker.postMessage({ logs, baseline, notes });
+    });
+  } finally {
+    window.clearTimeout(timer);
+    worker.terminate();
+  }
 }
 
 function knownReproductionSection(redactedNotes: string): string {
@@ -362,30 +367,25 @@ export default function Home() {
     });
   }
 
-  function previewRedaction() {
+  const [preparing, setPreparing] = useState(false);
+  async function previewRedaction() {
     if (!logs.trim()) return;
     if (!preview) {
-      const redactedLogs = redactLogs(logs).replace(/\r\n?/g, "\n");
-      const redactedNotes = redactLogs(notes).replace(/\r\n?/g, "\n").trim();
-      const redactedBaseline = redactLogs(baseline).replace(/\r\n?/g, "\n");
-      const hasBaseline = Boolean(redactedBaseline.trim());
-      const heading = hasBaseline ? "Failing logs:\n" : redactedNotes ? "Developer logs:\n" : "";
-      let text = heading + redactedLogs;
-      let baselineRange: SourcePreview["baselineRange"] = null;
-      if (hasBaseline) {
-        text += "\n\nBaseline logs:\n";
-        baselineRange = { start: text.length, end: text.length + redactedBaseline.length };
-        text += redactedBaseline;
+      const version = inputVersion.current;
+      setPreparing(true);
+      setInputStatus("Preparing local redaction…");
+      try {
+        const result = await localPreview(logs, baseline, notes);
+        if (version !== inputVersion.current) return;
+        setPreviewHistory([result]);
+      } catch {
+        if (version === inputVersion.current) {
+          setInputStatus("Local redaction unavailable. Retry after loading the local runtime.");
+        }
+        return;
+      } finally {
+        setPreparing(false);
       }
-      if (redactedNotes) text += "\n\nReproduction notes:\n";
-      setPreviewHistory([{
-        text: text + redactedNotes,
-        logsStart: heading.length,
-        logsEnd: heading.length + redactedLogs.length,
-        notesStart: redactedNotes ? text.length : null,
-        baselineRange,
-        maskCount: 0,
-      }]);
       setInputStatus("Redaction preview ready.");
     }
     goTo("mask", "redaction-preview");
@@ -731,7 +731,7 @@ export default function Home() {
       }
       if (markdown && failingLogs.startsWith(checkoutLogs.split("\n").slice(0, 2).join("\n"))) {
         const missingEvidence = failingLogs.split("\n").filter((line) =>
-          (line.startsWith("POST /api/checkout →") || /\[(?:MANUALLY_REDACTED|INTERNAL_HOST|REDACTED_TOKEN)\]/.test(line)) &&
+          (line.startsWith("POST /api/checkout →") || /\[(?:MANUALLY_REDACTED|INTERNAL_HOST|REDACTED_(?:TOKEN|KEY|EMAIL|IP))\]/.test(line)) &&
           !markdown.includes(line),
         );
         if (missingEvidence.length) {
@@ -865,7 +865,7 @@ export default function Home() {
           </details>
           <div className="stage-footer">
             <p role="status" className="muted status">{inputStatus}</p>
-            <button id="preview-redaction-action" ref={previewButton} className="primary" type="button" disabled={!logs.trim()} onClick={previewRedaction}>Preview redaction <span aria-hidden="true">→</span></button>
+            <button id="preview-redaction-action" ref={previewButton} className="primary" type="button" disabled={preparing || !logs.trim()} onClick={previewRedaction}>Preview redaction <span aria-hidden="true">→</span></button>
           </div>
         </div>
       </section>

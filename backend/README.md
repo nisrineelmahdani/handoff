@@ -15,3 +15,11 @@ Use GET /health for readiness. POST /internal/github/issue accepts a JSON object
 The Next.js route remains authoritative for GitHub sessions, redaction, review proofs and PR creation. No frontend requests or incident data are redirected. The issue validator is the first Python port for comparison before switching callers. New backend logic belongs in Python. Move individual services behind the existing Next.js interface only after parity tests and an authenticated internal transport are available.
 
 The Actions verifier runs separately. Never expose the test runner via a public route. Only the reviewed demo hashes may enter the execution engine from GitHub.
+
+## Local incident processing
+
+Run `python -m backend.incidents < incident.json` on the local machine with a JSON object containing a logs string and optional baseline and notes strings. Output includes masked preview ranges, evidence and a first-difference window. Treat the result as sensitive. Pattern masking cannot recognize every secret. Review before sharing. No raw-log HTTP route exists.
+
+The Next.js preview runs the same Python module in a disposable Web Worker. Use `npm run dev` or `npm run build` to stage the locked Pyodide distribution and module locally. Rerun `node scripts/stage-python.mjs` after editing the Python file during development. The initial preview requires local runtime assets, including approximately 9 MiB of WebAssembly before compression. Worker failure blocks the preview. Manual review remains required. Cloud generation, GitHub operations and model inference are separate from this worker.
+
+Run `node scripts/test-local-python.mjs` after staging to compare browser-runtime output with the TypeScript reference. Pytest covers the local CLI and CPython. The editor still indexes evidence and compares runs in TypeScript after manual edits.

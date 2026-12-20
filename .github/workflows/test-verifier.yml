@@ -6,6 +6,9 @@ on:
       - '.github/workflows/test-verifier.yml'
       - 'scripts/*.mjs'
       - 'backend/**'
+      - 'app/**'
+      - 'package*.json'
+      - 'public/incident-worker.mjs'
 permissions:
   contents: read
 jobs:
@@ -33,3 +36,7 @@ jobs:
           curl -fsSL --retry 2 "$repo/923c8fb05c5dd19e6e45df26f447c411ef5b4171/$path" -o "$DEMO_SOURCES/before/webhook.mjs"
           curl -fsSL --retry 2 "$repo/4a627ede403953649048e08eab9a004394ab3c49/$path" -o "$DEMO_SOURCES/after/webhook.mjs"
           python -m pytest -q -s backend/tests
+      - run: npm ci --ignore-scripts
+      - run: node scripts/stage-python.mjs && node scripts/test-local-python.mjs
+      - run: npm run lint
+      - run: npm run build

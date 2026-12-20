@@ -27,7 +27,7 @@ function unifiedExcerptDiff(path: string, excerpt: string, replacement: string) 
   const oldText = excerpt.replace(/\n$/, "");
   const newText = replacement.replace(/\r\n?/g, "\n").replace(/\n$/, "");
   if (!newText.trim() || oldText === newText) return undefined;
-  const placeholders = /\[(?:INTERNAL_HOST|REDACTED_TOKEN|MANUALLY_REDACTED)\]/g;
+  const placeholders = /\[(?:INTERNAL_HOST|REDACTED_(?:TOKEN|KEY|EMAIL|IP)|MANUALLY_REDACTED)\]/g;
   if ((oldText.match(placeholders) ?? []).sort().join() !== (newText.match(placeholders) ?? []).sort().join()) {
     return undefined;
   }

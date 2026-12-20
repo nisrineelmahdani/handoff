@@ -1,6 +1,6 @@
 import { diffLineArrays } from "../../line-diff";
 
-const placeholder = /\[(?:INTERNAL_HOST|REDACTED_TOKEN|MANUALLY_REDACTED)\]/g;
+const placeholder = /\[(?:INTERNAL_HOST|REDACTED_(?:TOKEN|KEY|EMAIL|IP)|MANUALLY_REDACTED)\]/g;
 
 function matchesContext(context: string, original: string) {
   if (context === original) return true;
