@@ -172,6 +172,30 @@ async function testLocalAI() {
   }
 }
 
+function fallbackPreview(logs: string, baseline: string, notes: string): SourcePreview {
+  const redactedLogs = redactLogs(logs).replace(/\r\n?/g, "\n");
+  const redactedNotes = redactLogs(notes).replace(/\r\n?/g, "\n").trim();
+  const redactedBaseline = redactLogs(baseline).replace(/\r\n?/g, "\n");
+  const hasBaseline = Boolean(redactedBaseline.trim());
+  const heading = hasBaseline ? "Failing logs:\n" : redactedNotes ? "Developer logs:\n" : "";
+  let text = heading + redactedLogs;
+  let baselineRange: SourcePreview["baselineRange"] = null;
+  if (hasBaseline) {
+    text += "\n\nBaseline logs:\n";
+    baselineRange = { start: text.length, end: text.length + redactedBaseline.length };
+    text += redactedBaseline;
+  }
+  if (redactedNotes) text += "\n\nReproduction notes:\n";
+  return {
+    text: text + redactedNotes,
+    logsStart: heading.length,
+    logsEnd: heading.length + redactedLogs.length,
+    notesStart: redactedNotes ? text.length : null,
+    baselineRange,
+    maskCount: 0,
+  };
+}
+
 async function localPreview(logs: string, baseline: string, notes: string) {
   const worker = new Worker("/incident-worker.mjs", { type: "module" });
   let timer: number | undefined;
@@ -378,15 +402,14 @@ export default function Home() {
         const result = await localPreview(logs, baseline, notes);
         if (version !== inputVersion.current) return;
         setPreviewHistory([result]);
+        setInputStatus("Redaction preview ready.");
       } catch {
-        if (version === inputVersion.current) {
-          setInputStatus("Local redaction unavailable. Retry after loading the local runtime.");
-        }
-        return;
+        if (version !== inputVersion.current) return;
+        setPreviewHistory([fallbackPreview(logs, baseline, notes)]);
+        setInputStatus("Used the local browser fallback. Review masks before continuing.");
       } finally {
         setPreparing(false);
       }
-      setInputStatus("Redaction preview ready.");
     }
     goTo("mask", "redaction-preview");
   }
