@@ -1,7 +1,7 @@
 export const redactionPlaceholder = /\[(?:INTERNAL_HOST|MANUALLY_REDACTED|REDACTED_(?:TOKEN|KEY|EMAIL|IP))\]/g;
 
 const credential = /(\b(?:x[-_])?(?:api[-_]?key|access[-_]?token|refresh[-_]?token|auth[-_]?token|idempotency[-_]?key|token)\b["']?[ \t]*[:=][ \t]*)(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|\[(?:MANUALLY_REDACTED|REDACTED_(?:TOKEN|KEY))\]|[^\s,;\]}]+)/gi;
-const email = /(\b(?:e-?mail|user)=)?[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/gi;
+const email = /(?<![a-z0-9.!#$%&'*+/=?^_`{|}~-])(\b(?:e-?mail|user)=)?[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/gi;
 const ipv4 = /(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?!\w|\.\d)/g;
 const ipv6 = /(?<![\w:])(?:[a-f\d]{0,4}:){2,}(?:(?:\d{1,3}\.){3}\d{1,3}|[a-f\d]{0,4})(?![\w:])/gi;
 
