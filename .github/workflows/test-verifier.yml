@@ -1,0 +1,30 @@
+name: Test Verify Fix
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/*verify*.yml'
+      - '.github/workflows/test-verifier.yml'
+      - 'scripts/*.mjs'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '26.13.1'
+      - name: Test verifier against pinned public sources
+        env:
+          DEMO_SOURCES: ${{ runner.temp }}/demo
+        run: |
+          mkdir -p "$DEMO_SOURCES"/{before,after}
+          repo=https://raw.githubusercontent.com/nisrineelmahdani/handoff
+          path=demo/duplicate-webhook/webhook.mjs
+          curl -fsSL --retry 2 "$repo/923c8fb05c5dd19e6e45df26f447c411ef5b4171/$path" -o "$DEMO_SOURCES/before/webhook.mjs"
+          curl -fsSL --retry 2 "$repo/4a627ede403953649048e08eab9a004394ab3c49/$path" -o "$DEMO_SOURCES/after/webhook.mjs"
+          node --test scripts/compare.test.mjs
