@@ -1,5 +1,7 @@
 "use client";
 
+import { localPython } from "./local-python";
+
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { getAuth, signInAnonymously } from "firebase/auth";
 import {
@@ -79,7 +81,7 @@ export function SaveDraftButton({
   reviewRequired?: boolean;
 }) {
   const online = useOnline();
-  const [status, setStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [status, setStatus] = useState<"idle" | "saving" | "saved" | "error" | "blocked">("idle");
   const [savedMarkdown, setSavedMarkdown] = useState<string>();
   const saving = useRef(false);
   const newDraftId = useRef<string | undefined>(undefined);
@@ -92,6 +94,11 @@ export function SaveDraftButton({
     saving.current = true;
     setStatus("saving");
     try {
+      const masked = await localPython<string>("redact", {text: markdown}).catch(() => null);
+      if (masked !== markdown) {
+        setStatus("blocked");
+        return;
+      }
       const uid = await getDraftUid();
       if (!isOnline()) {
         setStatus("error");
@@ -133,6 +140,7 @@ export function SaveDraftButton({
           {markdown === savedMarkdown ? "Draft saved." : "Draft saved. Newer edits are unsaved."}
         </p>
       )}
+      {status === "blocked" && <p role="alert">Check sensitive content and local masking before saving. Nothing was sent.</p>}
       {online && status === "error" && (
         <p role="alert">Could not save the draft. Check your connection and try again. Your edits are still here.</p>
       )}

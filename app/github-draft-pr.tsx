@@ -1,5 +1,6 @@
 "use client";
 
+import { localPython } from "./local-python";
 import { useEffect, useRef, useState } from "react";
 import type { GitHubSource, PullReview } from "./github-types";
 
@@ -109,6 +110,9 @@ export function GitHubDraftPr({ candidate, source, onSource, busy, onCorrection 
         {source && <p role="status">Using <code>{source.path}</code> from <strong>{source.repository}</strong> on <code>{source.base}</code> at <code>{source.sha.slice(0, 8)}</code>. Choose Suggest a fix to review it before sending.</p>}
         {account && candidate && source?.base === base.trim() && source.path === path.trim() && !url && (
           <button type="button" ref={reviewTrigger} disabled={pending || busy} onClick={() => void perform(async () => {
+            const payload = [candidate.report, candidate.test, candidate.patch].join("\n");
+            const redacted = await localPython<string>("redact", {text: payload}).catch(() => null);
+            if (redacted !== payload) throw new Error("Check local masking and review sensitive content before preparing this PR.");
             const details = await requestGitHub<PullReview>({ ...candidate, issue, action: "review" });
             setReview({ details, candidate, issue });
             requestAnimationFrame(() => dialog.current?.showModal());

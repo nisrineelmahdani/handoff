@@ -10,7 +10,11 @@ assert.equal(redactLogs(excerpt), excerpt);
 assert.ok(performance.now() - started < 2000, "Slow masking of a single long word");
 
 const python = await loadPyodide();
-python.runPython(readFileSync("public/local-python/engine.py", "utf8"));
+python.FS.mkdirTree("/home/pyodide/incidents");
+for (const file of ["privacy", "engine"]) {
+  python.FS.writeFile("/home/pyodide/incidents/" + file + ".py", readFileSync("public/local-python/" + file + ".py"));
+}
+python.runPython("from incidents.engine import preview");
 const preview = python.globals.get("preview");
 for (const logs of [
   excerpt + " dev@example.org",

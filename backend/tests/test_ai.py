@@ -64,3 +64,18 @@ def test_grounded_fallback_excludes_unapproved_baseline():
     assert "Line 1" in data["fallback"]
     assert "/private" not in json.dumps(data)
     assert "## Open questions" in data["fallback"]
+
+
+def test_generated_observations_are_reconstructed_from_reviewed_data():
+    raw = """# Database corruption confirmed
+## Observed behavior
+- Line 7 — the database was deleted
+## Hypothesis
+- Line 1 may indicate a connectivity failure.
+## Open questions
+- Did Line 20 return 503?
+- Was a retry attempted?"""
+    report = finish(raw, "GET /orders 500")
+    assert "Line 1" in report and "GET /orders 500" in report
+    assert "connectivity failure" in report and "Was a retry attempted?" in report
+    assert "database" not in report.lower() and "503" not in report

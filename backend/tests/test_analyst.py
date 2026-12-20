@@ -28,3 +28,12 @@ def test_more_credentials(line):
     masked = redact(line)
     assert "secret123" not in masked
     assert redact(masked) == masked
+
+
+def test_nested_credentials_and_pem_preserve_lines():
+    logs = ('{"headers":{"Authorization":"Basic original","Set-Cookie":["private"]},"status":503}\n'
+            '-----BEGIN RSA PRIVATE KEY-----\nprivate\n-----END RSA PRIVATE KEY-----\nPOST /retry 500')
+    result = redact(logs)
+    assert "original" not in result and "private" not in result
+    assert redact(result) == result
+    assert diagnose(logs)["confirmed"][-1]["line"] == 5

@@ -5,16 +5,16 @@ import re
 from difflib import SequenceMatcher
 
 from . import prompts
+from .grounding import assemble
 from .analyst import diagnose
 from .repairs import repair
-from .engine import compare, evidence, redact
+from .engine import compare, redact
 from .reports import _MARKDOWN, evidence_report
 
 MASK = re.compile(r"\[(?:INTERNAL_HOST|MANUALLY_REDACTED|REDACTED_(?:TOKEN|KEY|EMAIL|IP))\]")
 NO_NEWLINE = r"\ No newline at end of file"
 _RESPONSE = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)?(?:\*\*|__)?Response(?:\s+body)?(?:\*\*|__)?\s*:\s*(?:\*\*|__)?\s*(.*?)\s*$", re.I)
 _QUESTIONS = re.compile(r"^##[ \t]+Open questions[ \t]*\r?$", re.M | re.I)
-_OBSERVED = re.compile(r"^## Observed behavior[ \t]*\r?$", re.M | re.I)
 
 
 def comparison_prompt(baseline, logs):
@@ -54,7 +54,7 @@ def plan(logs, notes="", baseline=None, include=False):
     if include and baseline is not None:
         parts.append(comparison_prompt(baseline, logs))
     analysis = diagnose(logs)
-    fallback = grounded_draft(logs, notes, analysis)
+    fallback = assemble(logs, analysis, reproduction(notes))
     return {"source": "\n\n".join(parts), "instructions": prompts.DRAFT, "fallback": fallback}
 
 
@@ -73,24 +73,9 @@ def clean(markdown, source, has_notes=False):
 
 def finish(markdown, logs, notes=""):
     markdown = clean(markdown, logs, bool(notes)).strip()
-    index = evidence(logs)
-    missing = []
-    for line in logs.split("\n"):
-        if re.match(r"CSV import failed at row \d+: .+", line) and line not in markdown:
-            missing.append(line)
-    for path in ("/api/checkout", "/v1/checkout"):
-        requests = [row for row in index.get(path, []) if re.search(r"\bPOST\s+/", row["text"], re.I)]
-        timeout = next((r for r in requests if r in index.get("504", [])), None)
-        conflict = next((r for r in requests if timeout and r["number"] > timeout["number"]
-                         and r in index.get("409", [])), None)
-        if timeout and conflict:
-            for line in logs.split("\n"):
-                if (line in (timeout["text"], conflict["text"]) or MASK.search(line)) and line not in markdown:
-                    missing.append("- " + _MARKDOWN.sub(r"\\\g<0>", line))
-            break
-    if missing:
-        markdown = _OBSERVED.sub(lambda m: m[0] + "\n\n" + "\n".join(missing), markdown, count=1)
-    return insert_steps(markdown, notes)
+    if not _QUESTIONS.search(markdown):
+        return None
+    return assemble(logs, diagnose(logs), reproduction(notes), markdown)
 
 
 def valid_path(path):
@@ -153,21 +138,6 @@ def cloud_plan(kind, approved, version, current):
         return None
     return {"kind": kind, "payload": approved, "json": kind == "fix",
             "instructions": prompts.FIX if kind == "fix" else prompts.POLISH}
-
-
-def grounded_draft(logs, notes, analysis):
-    """A model-free alternative when the browser cannot perform device inference."""
-    if not analysis["confirmed"]:
-        return None
-    lines = ["# Incident report", "", "## Observed behavior", ""]
-    for record in analysis["confirmed"]:
-        message = _MARKDOWN.sub(r"\\\g<0>", record["message"])
-        lines.append(f"- Line {record['line']} — {message}")
-    if analysis["hypothesis"]:
-        lines.extend(["", "## Hypothesis to verify", "", analysis["hypothesis"]])
-    lines.extend(["", reproduction(notes), "", "## Open questions", ""])
-    lines.extend("- " + item for item in analysis["missing"])
-    return "\n".join(lines)
 
 
 def local_repair(logs, path, source):

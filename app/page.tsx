@@ -739,6 +739,7 @@ export default function Home() {
     setLocalStage("checking");
     setDraftError(null);
 
+    let fallbackDraft: string | undefined;
     let deviceReady = false;
     try {
       const logs = previewLogs ?? "";
@@ -746,6 +747,7 @@ export default function Home() {
         logs, notes: previewNotes, baseline: previewBaseline, include: includeComparison,
       }).catch(() => null);
       if (!isCurrent()) return;
+      fallbackDraft = plan?.fallback;
       if (plan?.report) {
         publishLocalDraft(plan.report);
         return;
@@ -802,9 +804,10 @@ export default function Home() {
 
       const raw = result.response.text();
       const markdown = await localPython<string | null>("finish", { markdown: raw, logs, notes: previewNotes })
-        .catch(() => cleanModelDraft(raw, logs, Boolean(previewNotes)).trim().replace(
+        .catch(() => fallbackDraft ?? cleanModelDraft(raw, logs, Boolean(previewNotes)).trim().replace(
           /^##[ \t]+Open questions[ \t]*\r?$/im, heading => knownReproductionSection(previewNotes) + "\n\n" + heading));
       if (!isCurrent()) return;
+      if (!markdown && fallbackDraft) { publishLocalDraft(fallbackDraft); return; }
       if (!markdown) {
         setDraftError("The on-device model returned an empty draft. Try generating it again.");
         return;
@@ -812,6 +815,7 @@ export default function Home() {
 
       publishLocalDraft(markdown);
     } catch {
+      if (isCurrent() && fallbackDraft) { publishLocalDraft(fallbackDraft); return; }
       if (isCurrent()) {
         setDraftError(
           deviceReady
