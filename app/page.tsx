@@ -257,7 +257,7 @@ export default function Home() {
     ? preview.text.slice(preview.baselineRange.start, preview.baselineRange.end)
     : undefined;
   const previewNotes = preview && preview.notesStart !== null ? preview.text.slice(preview.notesStart).trim() : "";
-  type Analysis = { evidence: Record<string, EvidenceLine[]>; comparison: ReturnType<typeof compareRuns> };
+  type Analysis = { analysis?: string; evidence: Record<string, EvidenceLine[]>; comparison: ReturnType<typeof compareRuns> };
   const [analysis, setAnalysis] = useState<{ source: SourcePreview; data: Analysis }>();
   useEffect(() => {
     if (!preview || previewLogs === undefined) return;
@@ -980,6 +980,9 @@ export default function Home() {
         <aside className="panel source-summary" aria-labelledby="source-summary-heading">
           <div className="panel-body flow compact">
             <h2 id="source-summary-heading">Redacted source</h2>
+            {active?.analysis && <details><summary>Local incident analysis</summary>
+              <pre className="source-preview">{active.analysis}</pre>
+            </details>}
             <p className="source-label">✓ Masks reviewed</p>
             <p className="muted">{previewLogs?.split("\n").length ?? 0} log lines · {preview?.maskCount ?? 0} manual {preview?.maskCount === 1 ? "mask" : "masks"}</p>
             <details>

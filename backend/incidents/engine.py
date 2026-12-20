@@ -6,7 +6,7 @@ import re
 _HOST = re.compile(r"^([ \t]*Host:[ \t]*)[a-z0-9.-]+\.internal\.example(?=[: \t\r\n]|$)", re.I | re.M)
 _BEARER = re.compile(r"""(\bAuthorization\b["']?[ \t]*:[ \t]*["']?Bearer[ \t]+)(\[(?:MANUALLY_REDACTED|REDACTED_TOKEN)\]|[^\s"',;\]}]+)""", re.I)
 _CREDENTIAL = re.compile(
-    r"""(\b(?:x[-_])?(?:api[-_]?key|(?:access|refresh|auth)[-_]?token|idempotency[-_]?key|token)\b["']?[ \t]*[:=][ \t]*)"""
+    r"""(\b(?:x[-_])?(?:password|passwd|client[-_]?secret|secret|api[-_]?key|(?:access|refresh|auth)[-_]?token|idempotency[-_]?key|token)\b["']?[ \t]*[:=][ \t]*)"""
     r"""("(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|\[(?:MANUALLY_REDACTED|REDACTED_(?:TOKEN|KEY))\]|[^\s,;\]}]+)""",
     re.I,
 )
@@ -48,6 +48,10 @@ def _address(match):
 
 def redact(text: str) -> str:
     text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(r"(?im)^([ \t]*(?:cookie|set-cookie|authorization(?!:[ \t]*bearer\b))[ \t]*:[ \t]*).+$",
+                  r"\1[REDACTED_TOKEN]", text)
+    text = re.sub(r"(?i)\b(?:gh[pousr]_[a-z0-9]{20,}|github_pat_[a-z0-9_]{20,})\b", "[REDACTED_TOKEN]", text)
+    text = re.sub(r"(?i)(\b[a-z][a-z0-9+.-]*://)[^/\s@]+:[^/\s@]+@", r"\1[REDACTED_TOKEN]@", text)
     text = _HOST.sub(r"\1[INTERNAL_HOST]", text)
     text = _BEARER.sub(lambda m: m[0] if m[2] == "[MANUALLY_REDACTED]" else m[1] + "[REDACTED_TOKEN]", text)
     text = _CREDENTIAL.sub(_credential, text)

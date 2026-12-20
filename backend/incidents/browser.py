@@ -2,13 +2,14 @@
 
 import json
 
+from .analyst import diagnose, render
 from .ai import clean, cloud_plan, finish, plan, suggestion
 from .engine import compare, evidence, preview
 from .reports import evidence_report
 
 
 def analyze(logs, baseline=None):
-    return {"evidence": evidence(logs),
+    return {"analysis": render(diagnose(logs, baseline)), "evidence": evidence(logs),
             "comparison": compare(baseline, logs) if baseline is not None else None}
 
 

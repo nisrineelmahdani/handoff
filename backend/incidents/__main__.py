@@ -5,6 +5,7 @@ import sys
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from .analyst import diagnose
 from .engine import compare, evidence, preview, redact
 
 
@@ -24,7 +25,7 @@ def main():
     except ValidationError:
         raise SystemExit("Invalid incident document.") from None
     logs, baseline = redact(incident.logs), redact(incident.baseline)
-    json.dump(dict(preview=preview(**incident.model_dump()), evidence=evidence(logs),
+    json.dump(dict(analysis=diagnose(logs, baseline or None), preview=preview(**incident.model_dump()), evidence=evidence(logs),
                    comparison=compare(baseline, logs) if baseline.strip() else None), sys.stdout)
 
 

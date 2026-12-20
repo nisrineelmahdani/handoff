@@ -10,3 +10,4 @@ copyFileSync("backend/incidents/engine.py", target + "/engine.py");
 copyFileSync("backend/incidents/reports.py", target + "/reports.py");
 copyFileSync("backend/incidents/browser.py", target + "/browser.py");
 copyFileSync("backend/incidents/ai.py", target + "/ai.py");
+copyFileSync("backend/incidents/analyst.py", target + "/analyst.py");
