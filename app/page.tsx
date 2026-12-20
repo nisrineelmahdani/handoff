@@ -1,5 +1,8 @@
 "use client";
 
+import { localPython } from "./local-python";
+import { useEffect } from "react";
+import { logEvidence } from "./log-evidence";
 import { redactLogs } from "./redaction";
 import { Fragment, useRef, useState } from "react";
 import Image from "next/image";
@@ -196,24 +199,6 @@ function fallbackPreview(logs: string, baseline: string, notes: string): SourceP
   };
 }
 
-async function localPreview(input: { logs: string; baseline: string; notes: string }): Promise<SourcePreview>;
-async function localPreview(input: { logs: string; report: true }): Promise<string>;
-async function localPreview(input: { logs: string; baseline: string; notes: string } | { logs: string; report: true }) {
-  const worker = new Worker("/incident-worker.mjs", { type: "module" });
-  let timer: number | undefined;
-  try {
-    return await new Promise<SourcePreview | string>((resolve, reject) => {
-      timer = window.setTimeout(reject, 45000);
-      worker.onerror = () => reject();
-      worker.onmessage = ({ data }) => data ? resolve(data) : reject();
-      worker.postMessage(input);
-    });
-  } finally {
-    window.clearTimeout(timer);
-    worker.terminate();
-  }
-}
-
 function knownReproductionSection(redactedNotes: string): string {
   if (!redactedNotes) return unknownReproduction;
 
@@ -272,7 +257,23 @@ export default function Home() {
     ? preview.text.slice(preview.baselineRange.start, preview.baselineRange.end)
     : undefined;
   const previewNotes = preview && preview.notesStart !== null ? preview.text.slice(preview.notesStart).trim() : "";
-  const comparison = previewBaseline === undefined ? null : compareRuns(previewBaseline, previewLogs ?? "");
+  type Analysis = { evidence: Record<string, EvidenceLine[]>; comparison: ReturnType<typeof compareRuns> };
+  const [analysis, setAnalysis] = useState<{ source: SourcePreview; data: Analysis }>();
+  useEffect(() => {
+    if (!preview || previewLogs === undefined) return;
+    let current = true;
+    const timer = window.setTimeout(() => {
+      localPython<Analysis>("analyze", { logs: previewLogs, baseline: previewBaseline })
+        .catch(() => ({
+          evidence: Object.fromEntries(logEvidence(previewLogs)),
+          comparison: previewBaseline === undefined ? null : compareRuns(previewBaseline, previewLogs),
+        }))
+        .then(data => { if (current) setAnalysis({ source: preview, data }); });
+    }, 50);
+    return () => { current = false; window.clearTimeout(timer); };
+  }, [preview, previewLogs, previewBaseline]);
+  const active = analysis && analysis.source === preview ? analysis.data : undefined;
+  const comparison = active?.comparison ?? null;
   const previewButton = useRef<HTMLButtonElement>(null);
   const candidateHeading = useRef<HTMLHeadingElement>(null);
   const previewField = useRef<HTMLTextAreaElement>(null);
@@ -401,7 +402,7 @@ export default function Home() {
       setPreparing(true);
       setInputStatus("Preparing local redaction…");
       try {
-        const result = await localPreview({ logs, baseline, notes });
+        const result = await localPython<SourcePreview>("preview", { logs, baseline, notes });
         if (version !== inputVersion.current) return;
         setPreviewHistory([result]);
         setInputStatus("Redaction preview ready.");
@@ -728,7 +729,7 @@ export default function Home() {
     try {
       const logs = previewLogs ?? "";
       if (!preview.baselineRange && /^(?:Webhook |POST \/api\/profile )/m.test(logs.trimStart())) {
-        const report = await localPreview({ logs, report: true }).catch(() => null);
+        const report = await localPython<string | null>("report", { logs }).catch(() => null);
         if (!isCurrent()) return;
         if (report) {
           publishLocalDraft(report);
@@ -768,7 +769,7 @@ export default function Home() {
         ? [
           `Failing logs:\n${failingLogs}`,
           previewNotes && `Reproduction notes:\n${previewNotes}`,
-          includeComparison && comparisonPrompt(comparison),
+          includeComparison && comparisonPrompt(active ? comparison : compareRuns(previewBaseline ?? "", failingLogs)),
         ].filter(Boolean).join("\n\n")
         : preview.text;
       const result = await model.generateContent(source);
@@ -960,7 +961,7 @@ export default function Home() {
                 {preview.baselineRange && (
                   <section className="flow baseline-comparison" aria-labelledby="comparison-heading">
                     <h3 id="comparison-heading">Baseline vs. failing logs</h3>
-                    <RunComparison comparison={comparison} />
+                    {active ? <RunComparison comparison={comparison} /> : <p role="status">Comparing runs locally…</p>}
                     <label className="comparison-option">
                       <input type="checkbox" checked={includeComparison} onChange={(event) => {
                         setIncludeComparison(event.target.checked);
@@ -1059,7 +1060,7 @@ export default function Home() {
             {draft !== null && (
               <div key={localDraftGeneration} className={draftSource === "Generated on-device" ? "report-reveal" : undefined}>
                 <MarkdownEditor id="issue-draft" label="Issue draft" markdown={draft} onChange={updateDraft}
-                  sourceLogs={previewLogs} onJumpToEvidence={jumpToEvidence} actions={(
+                  evidenceIndex={active?.evidence} onJumpToEvidence={jumpToEvidence} actions={(
                     <div className="actions editor-actions">
                       <SaveDraftButton primary reviewRequired={draftOutdated} markdown={draft} onSaved={(text) => {
                         if (sourceVersion === inputVersion.current) savedMarkdown.current = { source: sourceVersion, text };

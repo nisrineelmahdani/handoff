@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import Markdown from "react-markdown";
-import { linkLogEvidence, logEvidence, type EvidenceLine } from "./log-evidence";
+import { linkLogEvidence, type EvidenceLine } from "./log-evidence";
 import { reportSections } from "./report-markdown";
 
 export function MarkdownEditor({
@@ -10,7 +10,7 @@ export function MarkdownEditor({
   label,
   markdown,
   onChange,
-  sourceLogs,
+  evidenceIndex,
   onJumpToEvidence,
   actions,
 }: {
@@ -18,14 +18,14 @@ export function MarkdownEditor({
   label: string;
   markdown: string;
   onChange: (markdown: string) => void;
-  sourceLogs?: string;
+  evidenceIndex?: Record<string, EvidenceLine[]>;
   onJumpToEvidence?: (line: EvidenceLine) => void;
   actions?: ReactNode;
 }) {
   const [preview, setPreview] = useState(false);
   const [selectedEvidence, setSelectedEvidence] = useState<string>();
   const editor = useRef<HTMLTextAreaElement>(null);
-  const evidence = useMemo(() => logEvidence(sourceLogs ?? ""), [sourceLogs]);
+  const evidence = useMemo(() => new Map(Object.entries(evidenceIndex ?? {})), [evidenceIndex]);
   const evidencePlugin = useMemo(() => linkLogEvidence(evidence), [evidence]);
   const matches = selectedEvidence ? evidence.get(selectedEvidence) : undefined;
 

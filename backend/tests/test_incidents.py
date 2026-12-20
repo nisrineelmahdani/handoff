@@ -69,3 +69,13 @@ def test_local_entrypoint(invalid):
         parsed = json.loads(result.stdout)
         assert parsed["comparison"]["firstLine"] == 1
         assert parsed["evidence"]["500"][0]["number"] == 1
+
+
+def test_worker_reindexes_manual_masks():
+    from backend.incidents.browser import invoke
+    data = json.loads(invoke(json.dumps(dict(action="analyze", logs="[MANUALLY_REDACTED]\nGET /x 409",
+                                             baseline="ok\nGET /x 200"))))
+    assert data["evidence"]["409"][0]["start"] == len("[MANUALLY_REDACTED]\n")
+    assert data["comparison"]["firstLine"] == 1
+    with pytest.raises(KeyError):
+        invoke('{"action":"exec"}')
