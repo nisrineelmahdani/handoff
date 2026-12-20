@@ -41,3 +41,26 @@ def test_fix_response():
     assert "patch" not in suggestion(json.dumps(fields), source)
     with pytest.raises(ValueError):
         suggestion('{"verify":"x"}')
+
+
+@pytest.mark.parametrize("scenario", ["webhook", "profile", "checkout"])
+def test_browser_local_developer(scenario):
+    from backend.developer import ROOT, TARGETS
+    from backend.github.patch import validate
+    target = TARGETS[scenario]
+    logs = (ROOT / target.path).with_name("incident.log").read_text()
+    payload = dict(action="repair", path=target.path, source=target.original.decode(), logs=logs)
+    suggestion = json.loads(invoke(json.dumps(payload)))
+    result, _ = validate(target.path, payload["source"], suggestion["patch"])
+    assert result == (ROOT / target.path).read_text()
+    with pytest.raises(ValueError):
+        invoke(json.dumps(payload | dict(logs="unknown")))
+    with pytest.raises(ValueError):
+        invoke(json.dumps(payload | dict(source=result)))
+
+
+def test_grounded_fallback_excludes_unapproved_baseline():
+    data = plan("GET /x 500", baseline="GET /private 200")
+    assert "Line 1" in data["fallback"]
+    assert "/private" not in json.dumps(data)
+    assert "## Open questions" in data["fallback"]

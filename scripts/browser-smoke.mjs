@@ -1,4 +1,5 @@
 import { chromium } from "playwright-core";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 
 const origin = process.env.HANDOFF_TEST_ORIGIN || "http://127.0.0.1:3000";
@@ -28,6 +29,21 @@ try {
   await page.getByText(/Provisional severity/).waitFor();
   assert.deepEqual(leaks, []);
   console.log("Local masking, comparison, triage and request privacy passed");
+
+  await page.goto(origin);
+  await page.locator("#logs").fill(readFileSync("demo/null-profile/incident.log", "utf8"));
+  await page.locator("#preview-redaction-action").click();
+  await click(/Done masking/);
+  await click("Generate draft locally");
+  assert.match(await page.locator("#issue-draft").inputValue(), /Why did the handler receive None/);
+  await page.getByText("More actions", { exact:true }).click();
+  await click("Suggest a fix");
+  await page.getByLabel("Paste a code excerpt").check();
+  await page.locator("#fix-path").fill("demo/null-profile/profile.py");
+  await page.locator("#fix-excerpt").fill(readFileSync("backend/fixtures/profile.py", "utf8"));
+  await click("Check for a local repair");
+  await page.getByText(/PROFILE_REQUIRED/).first().waitFor();
+  console.log("Profile report and scoped repair passed without a cloud call");
 
   for (const name of ["Duplicate webhook delivery", "Missing Python profile", "Checkout timeout and retry"]) {
     await page.goto(origin + "/pipeline");

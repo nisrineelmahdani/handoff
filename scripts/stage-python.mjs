@@ -11,3 +11,6 @@ copyFileSync("backend/incidents/reports.py", target + "/reports.py");
 copyFileSync("backend/incidents/browser.py", target + "/browser.py");
 copyFileSync("backend/incidents/ai.py", target + "/ai.py");
 copyFileSync("backend/incidents/analyst.py", target + "/analyst.py");
+for (const name of ["prompts", "repairs"]) {
+  copyFileSync("backend/incidents/" + name + ".py", target + "/" + name + ".py");
+}

@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .incidents.ai import excerpt_patch
 from .incidents.engine import redact
+from .incidents.repairs import repair
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -75,25 +76,6 @@ def context(path, source, analysis):
             candidates.append(dict(name=name, start=start, end=end, score=score,
                                    excerpt="\n".join(lines[start-1:min(end, start+79)])))
     return sorted(candidates, key=lambda c: -c["score"])[:5]
-
-
-def repair(scenario, source):
-    if scenario == "profile":
-        anchor = '    return {"status": 200,'
-        replacement = ('    if profile is None:\n'
-                       '        return {"status": 400, "body": {"error": "PROFILE_REQUIRED"}}\n' + anchor)
-    elif scenario == "checkout":
-        anchor = 'if (orders.has(key)) return { status: 409, message: "Order already exists" };'
-        replacement = 'if (orders.has(key)) return { status: 200, order: orders.get(key) };'
-    elif scenario == "webhook":
-        anchor = '  const record ='
-        replacement = ('  const existing = records.find(r => r.eventId === event.id);\n'
-                       '  if (existing) {\n    return existing;\n  }\n' + anchor)
-    else:
-        raise ValueError("No trusted correction for this incident")
-    if source.count(anchor) != 1 or replacement in source:
-        raise ValueError("Source no longer matches the expected edit")
-    return source.replace(anchor, replacement, 1)
 
 
 def propose(analysis, path, source):

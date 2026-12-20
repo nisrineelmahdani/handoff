@@ -4,6 +4,9 @@ import json
 import re
 from difflib import SequenceMatcher
 
+from . import prompts
+from .analyst import diagnose
+from .repairs import repair
 from .engine import compare, evidence, redact
 from .reports import _MARKDOWN, evidence_report
 
@@ -50,7 +53,9 @@ def plan(logs, notes="", baseline=None, include=False):
         parts.append("Reproduction notes:\n" + notes)
     if include and baseline is not None:
         parts.append(comparison_prompt(baseline, logs))
-    return {"source": "\n\n".join(parts)}
+    analysis = diagnose(logs)
+    fallback = grounded_draft(logs, notes, analysis)
+    return {"source": "\n\n".join(parts), "instructions": prompts.DRAFT, "fallback": fallback}
 
 
 def clean(markdown, source, has_notes=False):
@@ -146,4 +151,46 @@ def cloud_plan(kind, approved, version, current):
         return None
     if redact(approved) != approved:
         return None
-    return {"kind": kind, "payload": approved, "json": kind == "fix"}
+    return {"kind": kind, "payload": approved, "json": kind == "fix",
+            "instructions": prompts.FIX if kind == "fix" else prompts.POLISH}
+
+
+def grounded_draft(logs, notes, analysis):
+    """A model-free alternative when the browser cannot perform device inference."""
+    if not analysis["confirmed"]:
+        return None
+    lines = ["# Incident report", "", "## Observed behavior", ""]
+    for record in analysis["confirmed"]:
+        message = _MARKDOWN.sub(r"\\\g<0>", record["message"])
+        lines.append(f"- Line {record['line']} — {message}")
+    if analysis["hypothesis"]:
+        lines.extend(["", "## Hypothesis to verify", "", analysis["hypothesis"]])
+    lines.extend(["", reproduction(notes), "", "## Open questions", ""])
+    lines.extend("- " + item for item in analysis["missing"])
+    return "\n".join(lines)
+
+
+def local_repair(logs, path, source):
+    analysis = diagnose(logs)
+    scenario = analysis["scenario"]
+    expected = {"checkout": ("checkout.mjs", "checkout("), "webhook": ("webhook.mjs", "handleWebhook("),
+                "profile": ("profile.py", "def handle_profile(")}
+    if scenario not in expected or not valid_path(path):
+        raise ValueError("Insufficient evidence for a local repair")
+    filename, symbol = expected[scenario]
+    if path.split("/")[-1] != filename or symbol not in source:
+        raise ValueError("Select the affected handler")
+    masked = redact(source)
+    changed = repair(scenario, masked)
+    patch = excerpt_patch(path, masked, changed)
+    if not patch:
+        raise ValueError("Cannot safely construct the change")
+    return {"verify": analysis["missing"][0],
+            "change": {"profile": "Return a validation response before accessing the missing profile.",
+                       "checkout": "Return the persisted order for retries of the same checkout key.",
+                       "webhook": "Return the matching record on repeated delivery of the same event."}[scenario],
+            "test": " ".join(analysis["steps"]) + " " + {
+                "profile": "Expect status 400 for missing input and preserve valid names.",
+                "checkout": "Expect status 200 on retry, one order and distinct keys unaffected.",
+                "webhook": "Expect one record per event ID, with distinct events preserved."}[scenario],
+            "patch": patch}
