@@ -196,15 +196,17 @@ function fallbackPreview(logs: string, baseline: string, notes: string): SourceP
   };
 }
 
-async function localPreview(logs: string, baseline: string, notes: string) {
+async function localPreview(input: { logs: string; baseline: string; notes: string }): Promise<SourcePreview>;
+async function localPreview(input: { logs: string; report: true }): Promise<string>;
+async function localPreview(input: { logs: string; baseline: string; notes: string } | { logs: string; report: true }) {
   const worker = new Worker("/incident-worker.mjs", { type: "module" });
   let timer: number | undefined;
   try {
-    return await new Promise<SourcePreview>((resolve, reject) => {
+    return await new Promise<SourcePreview | string>((resolve, reject) => {
       timer = window.setTimeout(reject, 45000);
       worker.onerror = () => reject();
       worker.onmessage = ({ data }) => data ? resolve(data) : reject();
-      worker.postMessage({ logs, baseline, notes });
+      worker.postMessage(input);
     });
   } finally {
     window.clearTimeout(timer);
@@ -399,7 +401,7 @@ export default function Home() {
       setPreparing(true);
       setInputStatus("Preparing local redaction…");
       try {
-        const result = await localPreview(logs, baseline, notes);
+        const result = await localPreview({ logs, baseline, notes });
         if (version !== inputVersion.current) return;
         setPreviewHistory([result]);
         setInputStatus("Redaction preview ready.");
@@ -688,12 +690,30 @@ export default function Home() {
     }
   }
 
-  async function generateDraft() {
-    if (stage !== "draft" || !sourceReviewed || !preview || generationInProgress.current || polishInProgress.current) return;
-    if (!("LanguageModel" in globalThis)) {
-      setDraftError("Chrome’s on-device model is unavailable in this browser. Write the report manually or try a supported desktop Chrome.");
+  function publishLocalDraft(markdown: string) {
+    const openQuestionsIndex = markdown.search(/^##[ \t]+Open questions[ \t]*\r?$/im);
+    if (openQuestionsIndex === -1) {
+      setDraftError("The on-device model omitted the Open questions section. Try generating the draft again.");
       return;
     }
+
+    updateDraft(
+      [
+        markdown.slice(0, openQuestionsIndex).trimEnd(),
+        knownReproductionSection(previewNotes),
+        markdown.slice(openQuestionsIndex),
+      ].join("\n\n"),
+    );
+    setDraftSourceVersion(inputVersion.current);
+    setDraftSource("Generated on-device");
+    setLocalDraftGeneration((generation) => generation + 1);
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) document.getElementById("draft-stage-heading")?.focus();
+    });
+  }
+
+  async function generateDraft() {
+    if (stage !== "draft" || !sourceReviewed || !preview || generationInProgress.current || polishInProgress.current) return;
     if (hasUnsavedDraft() && !window.confirm("Generate a new local draft and replace the unsaved report?")) return;
 
     const run = Symbol();
@@ -706,6 +726,19 @@ export default function Home() {
 
     let deviceReady = false;
     try {
+      const logs = previewLogs ?? "";
+      if (!preview.baselineRange && /^(?:Webhook |POST \/api\/profile )/m.test(logs.trimStart())) {
+        const report = await localPreview({ logs, report: true }).catch(() => null);
+        if (!isCurrent()) return;
+        if (report) {
+          publishLocalDraft(report);
+          return;
+        }
+      }
+      if (!("LanguageModel" in globalThis)) {
+        setDraftError("Chrome’s on-device model is unavailable in this browser. Write the report manually or try a supported desktop Chrome.");
+        return;
+      }
       const model = getGenerativeModel(getOnDeviceAI(), {
         mode: InferenceMode.ONLY_ON_DEVICE,
         onDeviceParams: {
@@ -768,25 +801,7 @@ export default function Home() {
         return;
       }
 
-      const openQuestionsIndex = markdown.search(/^##[ \t]+Open questions[ \t]*\r?$/im);
-      if (openQuestionsIndex === -1) {
-        setDraftError("The on-device model omitted the Open questions section. Try generating the draft again.");
-        return;
-      }
-
-      updateDraft(
-        [
-          markdown.slice(0, openQuestionsIndex).trimEnd(),
-          knownReproductionSection(previewNotes),
-          markdown.slice(openQuestionsIndex),
-        ].join("\n\n"),
-      );
-      setDraftSourceVersion(inputVersion.current);
-      setDraftSource("Generated on-device");
-      setLocalDraftGeneration((generation) => generation + 1);
-      requestAnimationFrame(() => {
-        if (document.activeElement === document.body) document.getElementById("draft-stage-heading")?.focus();
-      });
+      publishLocalDraft(markdown);
     } catch {
       if (isCurrent()) {
         setDraftError(

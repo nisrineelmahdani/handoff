@@ -7,3 +7,4 @@ for (const file of ["pyodide.mjs", "pyodide.asm.mjs", "pyodide.asm.wasm", "pytho
   copyFileSync("node_modules/pyodide/" + file, target + "/" + file);
 }
 copyFileSync("backend/incidents/engine.py", target + "/engine.py");
+copyFileSync("backend/incidents/reports.py", target + "/reports.py");
