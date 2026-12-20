@@ -285,7 +285,7 @@ export default function Home() {
   const fixReviewField = useRef<HTMLTextAreaElement>(null);
   const [hasSelection, setHasSelection] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
-  const [localStage, setLocalStage] = useState<"preparing" | "generating" | null>(null);
+  const [localStage, setLocalStage] = useState<"checking" | "preparing" | "generating" | null>(null);
   const [downloadProgress, setDownloadProgress] = useState<number>();
   const isGenerating = localStage !== null;
   const [draftError, setDraftError] = useState<string | null>(null);
@@ -721,7 +721,7 @@ export default function Home() {
     const isCurrent = () => generationInProgress.current === run && originalDraftVersion === draftVersion.current;
     generationInProgress.current = run;
     setDownloadProgress(undefined);
-    setLocalStage("preparing");
+    setLocalStage("checking");
     setDraftError(null);
 
     let deviceReady = false;
@@ -739,6 +739,7 @@ export default function Home() {
         setDraftError("Chrome’s on-device model is unavailable in this browser. Write the report manually or try a supported desktop Chrome.");
         return;
       }
+      setLocalStage("preparing");
       const model = getGenerativeModel(getOnDeviceAI(), {
         mode: InferenceMode.ONLY_ON_DEVICE,
         onDeviceParams: {
@@ -1040,6 +1041,7 @@ export default function Home() {
                 </div>
               </div>
             )}
+            {localStage === "checking" && <p className="muted" role="status">Checking incident evidence on this device…</p>}
             {localStage === "preparing" && (
               <div className="flow compact">
                 <p className="muted" role="status">
