@@ -4,7 +4,19 @@ The infrastructure PR runs **Test Verify Fix** with the two original public hand
 
 ## Local validation
 
-Use Node 26.13.1. Run `node --test scripts/compare.test.mjs` for the offline checks. To include the real handlers, set `DEMO_SOURCES` to a directory containing `before/webhook.mjs` and `after/webhook.mjs` from the commits in `.github/workflows/test-verifier.yml`. The runner checks both file digests before execution. No npm install is needed.
+Run from the repository root with Python 3.14.8 and Node 26.13.1.
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r backend/requirements-test.txt
+.venv/bin/python -m pytest -q backend/tests
+```
+
+For the real handler comparison, follow the download commands in `.github/workflows/test-verifier.yml` with `DEMO_SOURCES` exported to a temporary directory. Run Pytest again. Without those files the real-source test is explicitly skipped. CI supplies them and checks both file digests before execution.
+
+The dispatch workflow uses `python -m backend.verification.github`. It requires only the Python standard library and Node. The Python engine handles GitHub reads, temporary directories, process timeouts, evidence classification and the version 1 JSON artifact. Node executes the unchanged test contract and reports structured events. The digest in `backend/verification/engine.py` must match the reviewed bytes from `scripts/webhook-contract.mjs`. The contract test detects drift.
+
+The validated JavaScript implementation remains available at commit `c9111a6` in PR #4. Compare future changes against that commit in a separate worktree using the same DEMO_SOURCES and `node --test scripts/compare.test.mjs`.
 
 ## Dispatch after the infrastructure merges
 
