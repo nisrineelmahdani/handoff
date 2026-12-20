@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from backend.developer import TARGETS
+from backend.pipeline.approval import material, checkpoint
 from backend.verification.github import matches_revision
 from backend.verification.native import PINNED
 from backend.verification.engine import REVIEWED
@@ -134,12 +135,18 @@ def inspect(access, payload):
             verification = latest(api, default, target)
         except (Problem, httpx.HTTPError, ValueError, KeyError, TypeError):
             verification = {"status": "inconclusive"}
+    snapshot = dict(target, review=review, verification=verification)
+    if payload["action"] != "correction":
+        try:
+            snapshot["packet"] = material(api, pull, snapshot)
+        except (Problem, KeyError, ValueError, TypeError, httpx.HTTPError):
+            snapshot["packet"] = {"blockers": ["Could not validate the full change set."]}
     fresh = api(f"/pulls/{number}")
-    if (fresh["state"] != "open" or fresh["base"]["sha"] != base or fresh["head"]["sha"] != head
+    if (pull.get("body") != fresh.get("body") or fresh["state"] != "open" or fresh["base"]["sha"] != base or fresh["head"]["sha"] != head
             or (scenario and not matches_revision(fresh, target))):
         raise Problem("Pull request changed. Refresh the review.", 409)
     if payload["action"] == "correction":
         if payload.get("head") != head:
             raise Problem("Review changed. Refresh before requesting a correction.", 409)
         return {"guidance": correction_request(review, head, payload.get("finding"))}
-    return dict(target, review=review, verification=verification)
+    return checkpoint(access, snapshot, payload)

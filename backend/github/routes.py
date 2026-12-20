@@ -32,7 +32,7 @@ def login(request: Request):
 
 def execute(config, cookie, data):
     access = authorize(config, cookie)
-    if data.get("action") in ("inspect", "dispatch", "correction"):
+    if data.get("action") in ("inspect", "dispatch", "correction", "approve-final"):
         from .actions import inspect
         return inspect(access, data)
     return handle(access, data)

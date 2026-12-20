@@ -86,6 +86,8 @@ def test_dispatch_and_refresh(monkeypatch):
             return {"object": {"sha": RUN["head_sha"]}}
         if path.endswith("/artifacts"):
             return dict(artifacts=[dict(name="verify-fix-42-1", expired=False, id=4)])
+        if path.startswith("/compare/"):
+            return {"files": []}
         if path.startswith("/issues/"):
             return [summary(HEAD)]
         return []
@@ -101,3 +103,39 @@ def test_dispatch_and_refresh(monkeypatch):
     result = actions.inspect(access, dict(number=3, action="inspect"))
     assert result["review"]["score"] == 3 and result["verification"]["status"] == "verified"
     assert len(writes) == 1
+
+
+def test_final_approval_invalidates_on_changed_evidence(monkeypatch):
+    from backend.pipeline import approval
+    from backend.developer import ROOT, TARGETS
+    access = SimpleNamespace(config=SimpleNamespace(secret=b"x"*32), repository={"id": 123},
+                             user={"login": "reviewer", "id": 1})
+    target = TARGETS["checkout"]
+    snapshot = dict(TARGET, verification=artifact(),
+                    review=dict(head=HEAD, findings=[], pending=0, status="reviewed", score=4))
+    monkeypatch.setattr(approval, "read_file", lambda api, head, path: (None, "100644", (ROOT/path).read_text()))
+    changes = [dict(filename=target.path, patch="@@ -1 +1 @@\n-old\n+new")]
+
+    def read(path):
+        assert path == f"/compare/{BASE}...{HEAD}"
+        return {"files": changes}
+
+    snapshot["packet"] = approval.material(read, {"body":"## Report"}, snapshot)
+    assert not snapshot["packet"]["blockers"]
+    initial = approval.checkpoint(access, snapshot, {"action":"inspect"})
+    request = {"action":"approve-final", "proof":initial["approvalProof"], "approve":True}
+    result = approval.checkpoint(access, snapshot, request)
+    assert result["decision"]["head"] == HEAD and result["decision"]["merged"] is False
+    for change in ({"head":BASE}, {"review":dict(snapshot["review"], score=2)}, {"packet":{"blockers":["missing"]}}):
+        with pytest.raises(Problem):
+            approval.checkpoint(access, snapshot | change, request)
+    changes.append(dict(filename="other", patch="unreviewed"))
+    assert approval.material(read, {"body":"report"}, snapshot)["blockers"]
+
+
+def test_review_resolution_unknown_blocks_handoff():
+    from backend.pipeline.approval import material
+    snapshot = dict(TARGET, verification={"status":"inconclusive"},
+                    review=dict(head=HEAD, status="reviewed", findings=[dict(resolved=None)]))
+    packet = material(None, {}, snapshot)
+    assert len(packet["blockers"]) == 3

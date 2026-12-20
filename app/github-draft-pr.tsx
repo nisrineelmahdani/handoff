@@ -27,6 +27,9 @@ async function requestGitHub<T>(body: object): Promise<T> {
 
 type Inspection = {
   number: number; base: string; head: string; scenario: string | null;
+  packet?: { report?: string; risk?: string; test?: string; diff?: string; blockers: string[] };
+  approvalProof?: string;
+  decision?: { approvedBy: string; head: string };
   verification: { status: string; before?: object; after?: object };
   review?: { status: string; score: number | null; pending: number;
     findings: { id: number; path: string; body: string; resolved: boolean | null }[] };
@@ -149,6 +152,20 @@ export function GitHubDraftPr({ candidate, source, onSource, busy, onCorrection 
                   })}>Review correction request</button>}
               </div>)}
             </>}
+            {inspection.packet && <section>
+              <h4>Final human review</h4>
+              <pre className="source-preview">{inspection.packet.report}</pre>
+              {inspection.packet.diff && <details><summary>Code changes</summary><pre className="source-preview">{inspection.packet.diff}</pre></details>}
+              {inspection.packet.test && <details><summary>Preserved regression test</summary><pre className="source-preview">{inspection.packet.test}</pre></details>}
+              <p>{inspection.packet.risk}</p>
+              {inspection.packet.blockers.map(reason => <p key={reason}>{reason}</p>)}
+              {inspection.approvalProof && <button type="button" disabled={busy || pending} onClick={() => void perform(async () => {
+                setInspection(undefined);
+                setInspection(await requestGitHub<Inspection>({action:"approve-final", number:inspection.number,
+                  approve:true, proof:inspection.approvalProof}));
+              })}>Approve reviewed revision locally without merging</button>}
+              {inspection.decision && <p role="status">Approved locally by {inspection.decision.approvedBy} for <code>{inspection.decision.head}</code>. Merge remains manual.</p>}
+            </section>}
             {inspection.scenario && <button type="button" disabled={busy || pending} onClick={() => void perform(async () => {
               setInspection(undefined);
               setInspection(await requestGitHub<Inspection>({action:"dispatch", approve:true, number:inspection.number,
