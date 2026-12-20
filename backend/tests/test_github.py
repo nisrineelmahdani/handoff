@@ -187,3 +187,34 @@ def test_moved_branch_and_unexpected_files(reviewed):
     with pytest.raises(Problem):
         pulls.handle(access, data)
     assert "/pulls" not in repo.writes
+
+
+@pytest.mark.parametrize("scenario", ["profile", "checkout", "webhook"])
+def test_draft_contains_reviewed_native_file_only_when_missing(scenario, monkeypatch):
+    from backend.developer import TARGETS, ROOT
+    target = TARGETS[scenario]
+    access = Access(CFG, ACCOUNT, REPO)
+    source = target.original.decode()
+    data = dict(action="review", repository=REPO["full_name"], base="demo/" + target.directory, path=target.path,
+                sha=BASE, report="Reviewed", test="Replay", issue="",
+                patch=excerpt_patch(target.path, source, (ROOT / target.path).read_text()))
+    suite = None
+
+    def read(api, sha, path):
+        if path == target.path:
+            return dict(tree=dict(sha=BASE)), "100644", source
+        assert path == target.test_path
+        if suite is None:
+            raise Problem("Choose an existing regular file.", 404)
+        return {}, "100644", suite
+
+    monkeypatch.setattr(pulls, "read_file", read)
+    api = lambda path: {"object":{"sha":BASE}}
+    details = pulls.prepare(api, access, data)[0]
+    assert details["testFile"]["content"] == target.test.decode()
+    assert "+++ b/" + target.test_path in details["diff"]
+    suite = target.test.decode()
+    assert "testFile" not in pulls.prepare(api, access, data)[0]
+    suite = "unrelated"
+    with pytest.raises(Problem):
+        pulls.prepare(api, access, data)

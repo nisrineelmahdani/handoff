@@ -61,3 +61,18 @@ def test_control_failure_is_not_proof():
     events = [dict(name=name, outcome="pass") for name in ("test_missing", "test_empty_name", "test_valid")]
     events[2]["outcome"] = "assertion"
     assert native.interpret("profile", events, 1) is None
+
+
+@pytest.mark.parametrize("scenario", TARGETS)
+def test_synthesis_replaces_regression_and_keeps_controls(scenario):
+    from backend.verification.generate import generate
+    target = TARGETS[scenario]
+    analysis = diagnose((ROOT / target.path).with_name("incident.log").read_text())
+    parts = target.test.decode().splitlines(keepends=True)
+    marker = next(i for i, line in enumerate(parts) if line.startswith(("test(", "    def test_missing")))
+    parts[marker + 1] = "placeholder\n"
+    case = generate(analysis, "".join(parts))
+    assert case.source.encode() == target.test
+    assert len(case.lines) == 2
+    with pytest.raises(ValueError):
+        generate(analysis | {"confirmed": []}, target.test.decode())

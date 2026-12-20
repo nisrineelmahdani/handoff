@@ -77,6 +77,9 @@ def display(run):
     if run.proposal:
         proposal = run.proposal
         panels.append(block("Exact changes · " + escape(proposal["path"]), proposal["diff"]))
+        lines = ", ".join(map(str, proposal["evidenceLines"]))
+        panels.append(f"<section><h2>Generated test · lines {lines}</h2>"
+                      f"<p>{escape(proposal['trigger'])}</p><p>Expected · {escape(proposal['expected'])}</p></section>")
         panels.append(block("Regression · " + escape(proposal["testPath"]), proposal["test"]))
         panels.append(f"<section>Regression SHA-256 <code>{proposal['testSha256']}</code></section>")
     if run.verification:

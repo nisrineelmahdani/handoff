@@ -9,6 +9,7 @@ from pathlib import Path
 from .incidents.ai import excerpt_patch
 from .incidents.engine import redact
 from .incidents.repairs import repair
+from .verification.generate import generate
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -93,6 +94,10 @@ def propose(analysis, path, source):
     content, diff = validate(path, source, patch)
     if content != replacement:
         raise ValueError("Patch did not round-trip")
-    return dict(path=path, locations=locations, patch=patch, diff=diff, content=content,
+    regression = generate(analysis, target.test.decode())
+    if regression.source.encode() != target.test:
+        raise ValueError("Generated test needs contract review before execution")
+    return dict(path=path, locations=locations, trigger=regression.trigger, expected=regression.expected,
+                evidenceLines=regression.lines, patch=patch, diff=diff, content=content,
                 sourceSha256=sha256(source.encode()).hexdigest(), testPath=target.test_path,
-                test=target.test.decode(), testSha256=sha256(target.test).hexdigest())
+                test=regression.source, testSha256=sha256(regression.source.encode()).hexdigest())
