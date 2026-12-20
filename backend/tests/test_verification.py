@@ -82,11 +82,23 @@ def test_changed_head_discards_result(suite):
     assert evaluate(MovingPull(), TARGET) == {"status": "outdated"}
 
 
-@pytest.mark.skipif(not os.getenv("DEMO_SOURCES"), reason="Requires pinned demo blobs")
-def test_original_github_handlers(suite):
-    root = Path(os.environ["DEMO_SOURCES"])
-    before = (root / "before/webhook.mjs").read_bytes()
-    after = (root / "after/webhook.mjs").read_bytes()
+@pytest.fixture(scope="session")
+def handlers():
+    if os.getenv("DEMO_SOURCES"):
+        root = Path(os.environ["DEMO_SOURCES"])
+        return (root / "before/webhook.mjs").read_bytes(), (root / "after/webhook.mjs").read_bytes()
+    # The reviewed public fix removed the leading documentation comment.
+    from backend.developer import TARGETS, ROOT
+    from backend.verification.engine import REVIEWED
+    target = TARGETS["webhook"]
+    after = (ROOT / target.path).read_bytes().removeprefix(
+        b"// Node.js module. Tests can use the built-in node:test runner.\n")
+    assert sha256(after).hexdigest() == REVIEWED
+    return target.original, after
+
+
+def test_original_github_handlers(suite, handlers):
+    before, after = handlers
     result = verify(before, after, suite)
     print(result)
     assert result["status"] == "verified"
@@ -115,16 +127,14 @@ def test_invalid_dispatch_writes_inconclusive_artifact(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("interrupted", [False, True])
-def test_dispatch_evidence(tmp_path, monkeypatch, suite, interrupted):
+def test_dispatch_evidence(tmp_path, monkeypatch, suite, interrupted, handlers):
     import base64
     import json
     from http.client import IncompleteRead
 
     from backend.verification.github import GitHub, SOURCE, TEST, main
 
-    if not interrupted and not os.getenv("DEMO_SOURCES"):
-        pytest.skip("Requires pinned demo blobs")
-    root = Path(os.getenv("DEMO_SOURCES", ".")).resolve()
+    before, after = handlers
     monkeypatch.chdir(tmp_path)
     for key, value in {
         "GITHUB_REPOSITORY_ID": "10", "BASE": TARGET["base"], "HEAD_SHA": TARGET["head"],
@@ -143,8 +153,8 @@ def test_dispatch_evidence(tmp_path, monkeypatch, suite, interrupted):
             reads.append(path)
             return PR
         blob = {
-            f"/contents/{SOURCE}?ref={TARGET['base']}": (root / "before/webhook.mjs").read_bytes(),
-            f"/contents/{SOURCE}?ref={TARGET['head']}": (root / "after/webhook.mjs").read_bytes(),
+            f"/contents/{SOURCE}?ref={TARGET['base']}": before,
+            f"/contents/{SOURCE}?ref={TARGET['head']}": after,
             f"/contents/{TEST}?ref={TARGET['head']}": suite,
         }[path]
         return {"type": "file", "encoding": "base64", "size": len(blob),
