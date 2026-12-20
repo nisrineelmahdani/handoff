@@ -1,0 +1,2 @@
+POST /api/checkout → 504
+POST /api/checkout → 409 ORDER_ALREADY_EXISTS
