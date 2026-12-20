@@ -1,0 +1,43 @@
+import json
+
+import pytest
+
+from backend.incidents.ai import clean, cloud_plan, finish, plan, suggestion
+from backend.incidents.browser import invoke
+
+
+def test_comparison_requires_explicit_consent():
+    assert "example" not in plan("failed", baseline="example")["source"]
+    source = plan("failed", baseline="example", include=True)["source"]
+    assert "Baseline line 1: example" in source
+    assert "identical" in plan("ok", baseline="ok", include=True)["source"]
+
+
+def test_grounding():
+    response = "# Issue\n## Observed behavior\nResponse: invented\n[Redacted]\n## Open questions\n- What user actions triggered the logged requests?"
+    report = finish(response, "POST /v1/checkout 504\nPOST /v1/checkout 409\nCSV import failed at row 7: missing", "Click [submit]")
+    assert "504" in report and "409" in report and "row 7" in report
+    assert r"Click \[submit\]" in report
+    assert all(item not in report for item in ("invented", "[Redacted]", "What user actions"))
+    assert finish("no heading", "log") is None
+    assert clean("Response body: abc", "Response body: abc") == "Response body: abc"
+
+
+@pytest.mark.parametrize("kind", ["polish", "fix"])
+def test_cloud_payload_matches_approval(kind):
+    assert cloud_plan(kind, "developer@example.org", 1, 1) is None
+    assert cloud_plan(kind, "approved", 1, 2) is None
+    request = dict(action="cloud", kind=kind, approved="[REDACTED_EMAIL]", version=3, current=3)
+    assert json.loads(invoke(json.dumps(request)))["payload"] == request["approved"]
+
+
+def test_fix_response():
+    fields = dict(verify="trace", change="guard", test="retry", replacement="new")
+    source = dict(path="src/test file.py", excerpt="old")
+    parsed = suggestion(json.dumps(fields), source)
+    assert "No newline" in parsed["patch"]
+    assert "patch" not in suggestion(json.dumps(fields))
+    source["excerpt"] = "[REDACTED_TOKEN]"
+    assert "patch" not in suggestion(json.dumps(fields), source)
+    with pytest.raises(ValueError):
+        suggestion('{"verify":"x"}')

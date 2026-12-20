@@ -5,7 +5,7 @@ self.onmessage = async ({ data }) => {
     const base = new URL("./local-python/", self.location.href).href;
     const runtime = await loadPyodide({ indexURL: base });
     runtime.FS.mkdirTree("/home/pyodide/incidents");
-    await Promise.all(["engine", "reports", "browser"].map(async name => {
+    await Promise.all(["engine", "reports", "ai", "browser"].map(async name => {
       const response = await fetch(base + name + ".py");
       if (!response.ok) throw Error();
       runtime.FS.writeFile("/home/pyodide/incidents/" + name + ".py", await response.text());

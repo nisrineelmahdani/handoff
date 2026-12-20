@@ -2,6 +2,7 @@
 
 import json
 
+from .ai import clean, cloud_plan, finish, plan, suggestion
 from .engine import compare, evidence, preview
 from .reports import evidence_report
 
@@ -14,5 +15,6 @@ def analyze(logs, baseline=None):
 def invoke(message: str) -> str:
     request = json.loads(message)
     action = request.pop("action")
-    handlers = {"preview": preview, "analyze": analyze, "report": evidence_report}
+    handlers = {"plan": plan, "finish": finish, "clean": clean, "cloud": cloud_plan,
+                "suggestion": suggestion, "preview": preview, "analyze": analyze, "report": evidence_report}
     return json.dumps(handlers[action](**request))

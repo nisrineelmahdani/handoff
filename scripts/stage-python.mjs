@@ -9,3 +9,4 @@ for (const file of ["pyodide.mjs", "pyodide.asm.mjs", "pyodide.asm.wasm", "pytho
 copyFileSync("backend/incidents/engine.py", target + "/engine.py");
 copyFileSync("backend/incidents/reports.py", target + "/reports.py");
 copyFileSync("backend/incidents/browser.py", target + "/browser.py");
+copyFileSync("backend/incidents/ai.py", target + "/ai.py");

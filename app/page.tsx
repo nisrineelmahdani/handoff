@@ -560,7 +560,7 @@ export default function Home() {
     setFixSelection(false);
     setFixMaskHistory([]);
     setCloudReview({
-      kind, text: source ? (github ? redactLogs(draft) : draft).replace(/\r\n?/g, "\n") : draft,
+      kind, text: redactLogs(draft).replace(/\r\n?/g, "\n"),
       version: draftVersion.current, source, github,
     });
     reviewDialog.current?.showModal();
@@ -633,7 +633,14 @@ export default function Home() {
     setPolishError(null);
 
     try {
-      const model = await getCloudModel(kind === "fix" ? fixInstructions : polishInstructions, kind === "fix");
+      const approval = await localPython<{payload: string; json: boolean} | null>("cloud", {
+        kind, approved: payload, version, current: draftVersion.current,
+      }).catch(() => redactLogs(payload) === payload ? {payload, json: kind === "fix"} : null);
+      if (!approval || approval.payload !== payload || version !== draftVersion.current) {
+        setPolishError("Review and mask the outgoing content again.");
+        return;
+      }
+      const model = await getCloudModel(kind === "fix" ? fixInstructions : polishInstructions, approval.json);
       if (version !== draftVersion.current) {
         return;
       }
@@ -650,7 +657,10 @@ export default function Home() {
 
       if (kind === "fix") {
         try {
-          const suggestion = readFixSuggestion(result.response.text(), source);
+          const textResult = result.response.text();
+          const suggestion = await localPython<ReturnType<typeof readFixSuggestion>>("suggestion", { text: textResult, source })
+            .catch(() => readFixSuggestion(textResult, source));
+          if (version !== draftVersion.current) return;
           setFixResult(suggestion);
           if (github && suggestion.patch) {
             setPrCandidate({
@@ -665,7 +675,10 @@ export default function Home() {
         return;
       }
 
-      const markdown = cleanModelDraft(result.response.text(), text, Boolean(previewNotes));
+      const raw = result.response.text();
+      const markdown = await localPython<string>("clean", { markdown: raw, source: text, has_notes: Boolean(previewNotes) })
+        .catch(() => cleanModelDraft(raw, text, Boolean(previewNotes)));
+      if (version !== draftVersion.current) return;
       if (!markdown.trim()) {
         setPolishError("The cloud model returned an empty draft. Review the draft and try again.");
         return;
@@ -692,19 +705,11 @@ export default function Home() {
   }
 
   function publishLocalDraft(markdown: string) {
-    const openQuestionsIndex = markdown.search(/^##[ \t]+Open questions[ \t]*\r?$/im);
-    if (openQuestionsIndex === -1) {
+    if (!/^##[ \t]+Open questions[ \t]*\r?$/im.test(markdown)) {
       setDraftError("The on-device model omitted the Open questions section. Try generating the draft again.");
       return;
     }
-
-    updateDraft(
-      [
-        markdown.slice(0, openQuestionsIndex).trimEnd(),
-        knownReproductionSection(previewNotes),
-        markdown.slice(openQuestionsIndex),
-      ].join("\n\n"),
-    );
+    updateDraft(markdown);
     setDraftSourceVersion(inputVersion.current);
     setDraftSource("Generated on-device");
     setLocalDraftGeneration((generation) => generation + 1);
@@ -728,13 +733,13 @@ export default function Home() {
     let deviceReady = false;
     try {
       const logs = previewLogs ?? "";
-      if (!preview.baselineRange && /^(?:Webhook |POST \/api\/profile )/m.test(logs.trimStart())) {
-        const report = await localPython<string | null>("report", { logs }).catch(() => null);
-        if (!isCurrent()) return;
-        if (report) {
-          publishLocalDraft(report);
-          return;
-        }
+      const plan = await localPython<{report?: string; source?: string}>("plan", {
+        logs, notes: previewNotes, baseline: previewBaseline, include: includeComparison,
+      }).catch(() => null);
+      if (!isCurrent()) return;
+      if (plan?.report) {
+        publishLocalDraft(plan.report);
+        return;
       }
       if (!("LanguageModel" in globalThis)) {
         setDraftError("Chrome’s on-device model is unavailable in this browser. Write the report manually or try a supported desktop Chrome.");
@@ -765,13 +770,13 @@ export default function Home() {
 
       setLocalStage("generating");
       const failingLogs = previewLogs ?? "";
-      const source = preview.baselineRange
+      const source = plan?.source ?? (preview.baselineRange
         ? [
           `Failing logs:\n${failingLogs}`,
           previewNotes && `Reproduction notes:\n${previewNotes}`,
           includeComparison && comparisonPrompt(active ? comparison : compareRuns(previewBaseline ?? "", failingLogs)),
         ].filter(Boolean).join("\n\n")
-        : preview.text;
+        : preview.text);
       const result = await model.generateContent(source);
       if (!isCurrent()) {
         return;
@@ -782,22 +787,11 @@ export default function Home() {
         return;
       }
 
-      let markdown = cleanModelDraft(result.response.text(), failingLogs, Boolean(previewNotes)).trim();
-      const importFailure = failingLogs.split("\n").find((line) => /^CSV import failed at row \d+: .+/.test(line));
-      if (importFailure && markdown && !markdown.includes(importFailure)) {
-        markdown = markdown.replace(/^## Observed behavior[^\n]*$/im, (heading) => `${heading}\n\n${importFailure}`);
-      }
-      if (markdown && failingLogs.startsWith(checkoutLogs.split("\n").slice(0, 2).join("\n"))) {
-        const missingEvidence = failingLogs.split("\n").filter((line) =>
-          (line.startsWith("POST /api/checkout →") || /\[(?:MANUALLY_REDACTED|INTERNAL_HOST|REDACTED_(?:TOKEN|KEY|EMAIL|IP))\]/.test(line)) &&
-          !markdown.includes(line),
-        );
-        if (missingEvidence.length) {
-          markdown = markdown.replace(/^## Observed behavior[^\n]*$/im, (heading) =>
-            `${heading}\n\n${missingEvidence.map((line) => `- \`${line.replaceAll("`", "")}\``).join("\n")}`,
-          );
-        }
-      }
+      const raw = result.response.text();
+      const markdown = await localPython<string | null>("finish", { markdown: raw, logs, notes: previewNotes })
+        .catch(() => cleanModelDraft(raw, logs, Boolean(previewNotes)).trim().replace(
+          /^##[ \t]+Open questions[ \t]*\r?$/im, heading => knownReproductionSection(previewNotes) + "\n\n" + heading));
+      if (!isCurrent()) return;
       if (!markdown) {
         setDraftError("The on-device model returned an empty draft. Try generating it again.");
         return;
