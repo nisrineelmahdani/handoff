@@ -18,14 +18,16 @@ The screenshot uses synthetic checkout data and a simulated cloud response.
 
 ## Run locally
 
-Use Node.js 20.9 or newer and a supported desktop Chrome with its on-device model available. Follow the [Firebase AI Logic desktop Chrome setup guide](https://firebase.google.com/docs/ai-logic/hybrid/web/get-started) if the local model needs to download.
+Follow the [Python application guide](backend/README.md) for setup, architecture, data handling and tests. The local resolution lab uses synthetic input, native Python and Node tests, and explicitly mocked external reviews. Firebase and GitHub credentials are optional for this lab.
 
 ```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r backend/requirements-test.txt
 npm ci
-cp .env.example .env.local
+.venv/bin/python -m backend.local
 ```
 
-Complete the Firebase setup below, then run `npm run dev` and open [http://localhost:3000](http://localhost:3000). Use the `localhost` hostname for the cloud demo.
+Open [the issue desk](http://localhost:3000) or [the resolution lab](http://localhost:3000/pipeline). For Firebase or GitHub configure the applicable entries from .env.example in .env.local. Keep existing environment files private.
 
 ## Firebase setup
 
@@ -62,4 +64,4 @@ If your sandbox blocks Turbopack from binding a local worker port, run `npm run 
 
 Configure a GitHub App with **Contents** and **Pull requests** read/write permissions and install it on the selected repository. Set the App callback URL to `<HANDOFF_GITHUB_ORIGIN>/api/github/auth`. Fill in the optional GitHub variables from `.env.example` on the server. Use the exact Handoff origin without a trailing slash. The private key may contain literal PEM newlines or escaped `\n` sequences.
 
-Under **More actions → Suggest a fix**, choose **GitHub file** and sign in in the new tab, return to the editor, and check access. Choose a base branch and file path, then fetch the file. The first version supports one configured repository and a single UTF-8 source file up to 24 KB. Approve the redacted cloud payload, review the exact draft PR, and confirm **Open draft PR**. The PR labels the regression test as proposed. If the base moves, fetch it again and regenerate the patch.
+Under **More actions → Suggest a fix**, choose **GitHub file** and sign in in the new tab, return to the editor, and check access. Choose a base branch and file path, then fetch the file. FastAPI supports one configured repository and a single UTF-8 source file up to 24 KB. Approve the redacted cloud payload, review the exact draft PR, and confirm **Open draft PR**. Reviewed targets can include the native test in the exact diff. Other regression suggestions are descriptions only. If the base moves, fetch it again and regenerate the patch.

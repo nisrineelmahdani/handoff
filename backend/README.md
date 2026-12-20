@@ -1,25 +1,58 @@
-# Python backend
+# Running Handoff locally
 
-Run commands from the repository root. See [verification](../docs/verify-fix.md) for the test environment and GitHub Actions entry point.
-
-## Internal service
+Run from the repository root on macOS or Linux with Python 3.14, Node 26, npm and OpenSSL. The validated environment uses CPython 3.14.8 and Node 26.13.1. The browser test uses installed Chrome.
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install -r backend/requirements.txt
-.venv/bin/python -m uvicorn backend.main:app --host 127.0.0.1 --port 8100 --no-access-log
+.venv/bin/python -m pip install -r backend/requirements-test.txt
+npm ci
+.venv/bin/python -m backend.local
 ```
 
-Use GET /health for readiness. POST /internal/github/issue accepts a JSON object with a single url string and returns a normalized GitHub issue URL or HTTP 400 for invalid links. It makes no outbound requests. Keep this development service on loopback. It has no public authentication layer.
+If dependencies are already installed, only run the last command. Open [the issue desk](http://localhost:3000) or [the local resolution lab](http://localhost:3000/pipeline). Ctrl+C stops the frontend, API and worker. For the production build use `npm run build` followed by `.venv/bin/python -m backend.local --production`. The browser runtime assets are staged from the installed package and the pure Python incident modules on startup or build. Restart after editing Python.
 
-The Next.js route remains authoritative for GitHub sessions, redaction, review proofs and PR creation. No frontend requests or incident data are redirected. The issue validator is the first Python port for comparison before switching callers. New backend logic belongs in Python. Move individual services behind the existing Next.js interface only after parity tests and an authenticated internal transport are available.
+The lab and local evidence processing need no cloud credentials. Firebase AI, Firestore and GitHub require separate configuration. Keep credentials in an ignored local environment file or shell environment. Do not paste production logs into examples, tests or review comments.
 
-The Actions verifier runs separately. Never expose the test runner via a public route. Only the reviewed demo hashes may enter the execution engine from GitHub.
+## Where data goes
 
-## Local incident processing
+1. The Next.js issue desk handles input, manual masking, editing and Firebase browser SDK calls. The disposable Web Worker runs Python with self-hosted Pyodide. It loads approximately 9 MiB of WebAssembly plus the standard library. Incident strings are passed as JSON data, never interpolated into Python. The page keeps a local fallback for preview and comparison when WebAssembly cannot load.
+2. Python normalizes log entries, masks recognized credentials and identifiers, maps UTF-16 selection offsets, extracts requests, errors and stack frames, and ranks provisional severity. The model can suggest a hypothesis and missing information. Confirmed observations are rendered directly from reviewed lines. A citation verifies that a line exists. It cannot establish a model's interpretation. Always review the masks, evidence and draft.
+3. Model inference defaults to the device. There is no automatic cloud fallback. Cloud polishing or advice requires a separate review of the exact outgoing text. Saving a draft is a separate explicit Firestore write. The Python privacy check blocks these operations when it cannot run or detects remaining recognized secrets. Pattern masking cannot guarantee removal of arbitrary sensitive information.
+4. FastAPI listens on loopback port 8100. Next.js rewrites the GitHub and lab paths to it. No HTTP endpoint accepts raw incident logs for analysis. The GitHub adapter receives branch selections, approved report text, test proposals and patches. It rechecks repository permissions, original file content, revision and review proof. OAuth state and opaque sessions are process-local. Use one API process. Restarting requires a new sign-in.
+5. The QA worker is a separate Python process. It reads local lab jobs from SQLite under `.handoff/local.db`. The lab accepts a scenario selection and decisions only. No browser-provided code runs in FastAPI. The lab stores synthetic evidence and decisions locally. Changing the source, test or proposal invalidates approval. Cancellation invalidates pending results. A native child already running may finish before its result is discarded.
+6. A Python-rendered console at `/pipeline` uses ordinary forms, short refreshes for active work and versioned decisions. It uses the existing colors and typography without requiring an additional browser framework. It evaluates a Python-led frontend for operational review. The existing issue editor remains in React for file handling, selections, Firebase and browser AI. Jinja2 and HTMX are not required.
 
-Run `python -m backend.incidents < incident.json` on the local machine with a JSON object containing a logs string and optional baseline and notes strings. Output includes masked preview ranges, evidence and a first-difference window. Treat the result as sensitive. Pattern masking cannot recognize every secret. Review before sharing. No raw-log HTTP route exists.
+## Demonstrate all three incidents
 
-The Next.js preview runs the same Python module in a disposable Web Worker. Use `npm run dev` or `npm run build` to stage the locked Pyodide distribution and module locally. Rerun `node scripts/stage-python.mjs` after editing the Python file during development. The initial preview requires local runtime assets, including approximately 9 MiB of WebAssembly before compression. If the worker cannot load, the existing browser redactor prepares the preview locally and displays a fallback notice. Manual review remains required. Cloud generation, GitHub operations and model inference are separate from this worker.
+Run each card in the resolution lab. Open the cited report, inspect the diff and native test, and compare before and after. Choose **Approve mock draft** to run the review fixture. The mock score is synthetic and clearly labeled. It cannot approve a GitHub PR. Choose **Approve local regression check** to run the preserved test against fixed and deliberately regressed copies. These decisions do not create or merge any PR. Refreshing an older page cannot approve a newer revision.
 
-Run `node scripts/test-local-python.mjs` after staging to compare browser-runtime output with the TypeScript reference. Pytest covers the local CLI and CPython. The editor still indexes evidence and compares runs in TypeScript after manual edits.
+| Incident | Bug reproduced | Verified contract |
+| --- | --- | --- |
+| Duplicate webhook | Two records for one event | Stable record identity and one record, distinct events preserved |
+| Missing Python profile | AttributeError on None | Validation error 400, valid names preserved |
+| Checkout retry | 409 after a simulated persisted timeout | 200 with the original order, separate keys still work |
+
+Only exact reviewed source and suite digests can run. The worker uses temporary directories, empty child environments, timeouts, Node permissions, and isolated Python with site imports disabled. These restrictions are insufficient for arbitrary untrusted code. Unknown source, unsupported tests and missing controls remain inconclusive. No container runtime is required for the reviewed fixtures.
+
+## Local commands
+
+```sh
+.venv/bin/python -m pytest -q
+.venv/bin/python -m backend.verification.protect
+.venv/bin/python -m backend.verification.replay
+npm run build
+npm run lint
+node scripts/test-local-python.mjs
+# In another terminal while the local stack is running
+node scripts/browser-smoke.mjs
+```
+
+The replay command runs the same CI entry point in temporary copies. It checks exit 0 on the protected tree and exit 1 when each individual defect returns. The replay command itself succeeds when all four exit codes and statuses match. The browser smoke test blocks requests off the local origin and simulates clicks on the mock approvals only.
+
+For a local JSON document containing a logs string and optional baseline and notes strings, run `.venv/bin/python -m backend.incidents < incident.json`. Treat the output as sensitive. It includes the redacted preview, first difference, evidence index and structured analysis.
+
+## GitHub and review
+
+See [Verify Fix](../docs/verify-fix.md) for deployment prerequisites and the supported targets. In the issue desk, choose **Suggest a fix**, **GitHub file**, then sign in and fetch one file. Use **Check for a local repair** for the supported cases. For other files the model may propose an edit for your review. Check the exact diff, including any new native test, before approving a draft PR. The adapter refuses to replace a conflicting test.
+
+Use **Verify Fix and Greptile review** to inspect a PR in the installed repository. Review matching revisions before dispatch. Refresh to load the Actions artifact and review. A missing review is unavailable. An unconfirmed thread blocks final approval. Suggested corrections require a fresh review and new verification after changes. Final approval is a local acknowledgment of the current evidence only. Merge is always a separate manual GitHub action.
