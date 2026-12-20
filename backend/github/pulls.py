@@ -7,6 +7,8 @@ import re
 import time
 from urllib.parse import urlencode
 
+from backend.developer import TARGETS
+from backend.verification.native import eligible
 from backend.incidents.ai import valid_path
 from backend.incidents.engine import redact
 from backend.issues import issue_link
@@ -48,7 +50,9 @@ def read_file(api, sha, path):
     for i, part in enumerate(parts):
         entries = api("/git/trees/" + tree)
         entry = next((e for e in entries["tree"] if e["path"] == part), None)
-        if entries.get("truncated") or not entry:
+        if entries.get("truncated"):
+            raise Problem("GitHub returned an incomplete tree.", 409)
+        if not entry:
             raise Problem("Choose an existing regular file.", 404)
         if i < len(parts) - 1:
             if entry["type"] != "tree":
@@ -101,6 +105,23 @@ def prepare(api, access, data):
         description += "\n\nRelated issue: " + issue
     details = dict(repository=repository, base=base, sha=sha, path=path, title=("Suggested fix for " + path)[:120],
                    description=description + "\n", diff=diff)
+    for name, target_spec in TARGETS.items():
+        if path != target_spec.path or not eligible(name, original.encode(), content.encode(), target_spec.test):
+            continue
+        # Never overwrite an existing test. Bind new files to the same review proof.
+        try:
+            _, _, suite = read_file(api, sha, target_spec.test_path)
+        except Problem as error:
+            if error.status != 404 or str(error) != "Choose an existing regular file.":
+                raise
+            suite = target_spec.test.decode()
+            details["testFile"] = {"path": target_spec.test_path, "content": suite}
+            lines = suite.splitlines()
+            details["diff"] += ("--- /dev/null\n+++ b/" + target_spec.test_path +
+                                f"\n@@ -0,0 +1,{len(lines)} @@\n" +
+                                "".join("+" + line + "\n" for line in lines))
+        if suite.encode() != target_spec.test:
+            raise Problem("An existing test differs from the reviewed regression suite.", 409)
     return details, content, commit["tree"]["sha"], mode
 
 
@@ -136,7 +157,11 @@ def publish(api, access, data):
             raise
         blob = api("/git/blobs", dict(content=base64.b64encode(content.encode()).decode(), encoding="base64"))
         entry = dict(path=path, mode=mode, type="blob", sha=blob["sha"])
-        updated = api("/git/trees", dict(base_tree=tree, tree=[entry]))
+        entries = [entry]
+        if "testFile" in details:
+            suite = details["testFile"]
+            entries.append(dict(path=suite["path"], mode="100644", type="blob", content=suite["content"]))
+        updated = api("/git/trees", dict(base_tree=tree, tree=entries))
         commit = api("/git/commits", dict(message=details["title"] + marker, parents=[sha], tree=updated["sha"]))
         current(api, base, sha)
         try:
@@ -147,9 +172,16 @@ def publish(api, access, data):
     head = ref(api, branch)
     commit, head_mode, text = read_file(api, head, path)
     changes = api(f"/compare/{sha}...{head}").get("files", [])
+    expected = {path: "modified"}
+    if "testFile" in details:
+        suite = details["testFile"]
+        _, test_mode, test_text = read_file(api, head, suite["path"])
+        if test_mode != "100644" or test_text != suite["content"]:
+            raise Problem("Regression suite changed.", 409)
+        expected[suite["path"]] = "added"
     if ([p["sha"] for p in commit["parents"]] != [sha] or not commit["message"].endswith(marker)
-            or head_mode != mode or text != content or len(changes) != 1
-            or changes[0]["filename"] != path or changes[0]["status"] != "modified"
+            or head_mode != mode or text != content or len(changes) != len(expected)
+            or {f["filename"]: f["status"] for f in changes} != expected
             or ref(api, branch) != head):
         raise Problem("The existing draft branch differs from this reviewed patch.", 409)
     current(api, base, sha)

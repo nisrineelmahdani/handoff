@@ -24,11 +24,19 @@ async function requestGitHub<T>(body: object): Promise<T> {
   return result as T;
 }
 
-export function GitHubDraftPr({ candidate, source, onSource, busy }: {
+type Inspection = {
+  number: number; base: string; head: string; scenario: string | null;
+  verification: { status: string; before?: object; after?: object };
+  review?: { status: string; score: number | null; pending: number;
+    findings: { id: number; path: string; body: string; resolved: boolean | null }[] };
+};
+
+export function GitHubDraftPr({ candidate, source, onSource, busy, onCorrection }: {
   candidate: DraftPrCandidate | null;
   source: GitHubSource | null;
   onSource: (source: GitHubSource | null) => void;
   busy: boolean;
+  onCorrection: (guidance: string) => void;
 }) {
   const [account, setAccount] = useState<{ login: string; repository: string }>();
   const [base, setBase] = useState("");
@@ -36,6 +44,8 @@ export function GitHubDraftPr({ candidate, source, onSource, busy }: {
   const [issue, setIssue] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [number, setNumber] = useState("");
+  const [inspection, setInspection] = useState<Inspection>();
   const [url, setUrl] = useState("");
   const [review, setReview] = useState<{ details: PullReview; candidate: DraftPrCandidate; issue: string }>();
   const currentReview = review?.candidate === candidate ? review : undefined;
@@ -104,6 +114,44 @@ export function GitHubDraftPr({ candidate, source, onSource, busy }: {
             requestAnimationFrame(() => dialog.current?.showModal());
           })}>Review draft PR</button>
         )}
+        {account && <details>
+          <summary>Verify Fix and Greptile review</summary>
+          <div className="field">
+            <label htmlFor="pr-number">Pull request number</label>
+            <input type="number" min="1" id="pr-number" value={number} disabled={pending}
+              onChange={e => { setNumber(e.target.value); setInspection(undefined); }} />
+            <button type="button" disabled={busy || pending || !number} onClick={() => void perform(async () => {
+              setInspection(undefined);
+              setInspection(await requestGitHub<Inspection>({action:"inspect", number:Number(number)}));
+            })}>Refresh review and evidence</button>
+          </div>
+          {inspection && <div className="flow compact">
+            <p>Base <code>{inspection.base}</code><br/>Head <code>{inspection.head}</code></p>
+            <p role="status">Verification · {inspection.verification.status}</p>
+            {inspection.verification.before && <pre className="source-preview">{JSON.stringify({
+              before: inspection.verification.before, after: inspection.verification.after
+            }, null, 2)}</pre>}
+            {inspection.review && <>
+              <p>Greptile · {inspection.review.status} {inspection.review.score !== null && <strong>{inspection.review.score}/5</strong>}
+                {" · "}{inspection.review.pending} unresolved or unconfirmed</p>
+              {inspection.review.findings.map(f => <div key={f.id}>
+                <strong>{f.path} · {f.resolved === null ? "Unknown" : f.resolved ? "Resolved" : "Unresolved"}</strong>
+                <pre className="source-preview">{f.body}</pre>
+                {!f.resolved && <button type="button" disabled={!source || busy || pending}
+                  onClick={() => void perform(async () => {
+                    const result = await requestGitHub<{guidance:string}>({action:"correction", number:inspection.number,
+                      head:inspection.head, finding:f.id});
+                    onCorrection(result.guidance);
+                  })}>Review correction request</button>}
+              </div>)}
+            </>}
+            {inspection.scenario && <button type="button" disabled={busy || pending} onClick={() => void perform(async () => {
+              setInspection(undefined);
+              setInspection(await requestGitHub<Inspection>({action:"dispatch", approve:true, number:inspection.number,
+                base:inspection.base, head:inspection.head}));
+            })}>Approve Verify Fix run for these revisions</button>}
+          </div>}
+        </details>}
         {pending && <p role="status">Working with GitHub…</p>}
         {error && !currentReview && <p role="alert">{error}</p>}
         {url && <a ref={success} href={url} target="_blank" rel="noopener noreferrer">View draft pull request on GitHub</a>}
@@ -131,6 +179,8 @@ export function GitHubDraftPr({ candidate, source, onSource, busy }: {
                   ...currentReview.candidate, issue: currentReview.issue, proof: currentReview.details.proof, action: "open",
                 });
                 setUrl(result.url);
+                setNumber(result.url.split("/").at(-1) ?? "");
+                setInspection(undefined);
                 dialog.current?.close();
               })}>{pending ? "Opening draft PR…" : "Open draft PR"}</button>
             </div>

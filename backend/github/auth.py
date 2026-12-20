@@ -163,6 +163,15 @@ def oauth(config, cookies, query):
 
 
 @dataclass
+class RepositoryClient:
+    root: str
+    token: str = field(repr=False)
+
+    def __call__(self, path, body=None):
+        return github(self.token, self.root + path, body)
+
+
+@dataclass
 class Access:
     config: Config
     user: dict
@@ -175,7 +184,7 @@ class Access:
     def client(self, permissions):
         token = github(app_jwt(self.config), f"/app/installations/{self.config.installation}/access_tokens",
                        dict(repository_ids=[self.repository["id"]], permissions=permissions))["token"]
-        return lambda path, body=None: github(token, self.root + path, body)
+        return RepositoryClient(self.root, token)
 
 
 def authorize(config, cookie):

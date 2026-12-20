@@ -545,7 +545,7 @@ export default function Home() {
     setFixFeedback("");
   }
 
-  function openCloudReview(kind: "polish" | "fix") {
+  function openCloudReview(kind: "polish" | "fix", guidance = "") {
     if (stage !== "draft" || !sourceReviewed || draftOutdated ||
         !online || !draft?.trim() || isGenerating || polishInProgress.current) return;
     const github = kind === "fix" && fixContext === "github" ? githubSource ?? undefined : undefined;
@@ -560,7 +560,7 @@ export default function Home() {
     setFixSelection(false);
     setFixMaskHistory([]);
     setCloudReview({
-      kind, text: redactLogs(draft).replace(/\r\n?/g, "\n"),
+      kind, text: redactLogs(draft + (guidance ? "\n\n" + guidance : "")).replace(/\r\n?/g, "\n"),
       version: draftVersion.current, source, github,
     });
     reviewDialog.current?.showModal();
@@ -1092,6 +1092,7 @@ export default function Home() {
                 </fieldset>
                 <div hidden={fixContext !== "github"}>
                   <GitHubDraftPr candidate={prCandidate} source={githubSource} busy={!online || isPolishing || isGenerating}
+                    onCorrection={guidance => openCloudReview("fix", guidance)}
                     onSource={(source) => {
                       updateDraft(activeMarkdown.current);
                       setGithubSource(source);
