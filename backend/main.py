@@ -1,11 +1,13 @@
-"""Internal FastAPI service. GitHub credentials and code execution stay outside HTTP."""
+"""Loopback FastAPI service for authenticated GitHub requests."""
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
+from .github.routes import router
 from .issues import issue_link
 
 app = FastAPI(title="Handoff", docs_url=None, redoc_url=None, openapi_url=None)
+app.include_router(router)
 
 
 @app.get("/health")
