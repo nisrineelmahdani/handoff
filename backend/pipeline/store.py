@@ -37,6 +37,12 @@ class Store:
                        (run.id, 0, run.stage, run.model_dump_json()))
         return run
 
+    def recent(self):
+        """Reopen the last ten local runs without retrieving full reports."""
+        with closing(self.connect()) as db:
+            return db.execute("""SELECT id, stage, json_extract(data, '$.scenario')
+                                 FROM runs ORDER BY rowid DESC LIMIT 10""").fetchall()
+
     def read(self, identifier):
         with closing(self.connect()) as db:
             row = db.execute("SELECT data FROM runs WHERE id=?", (identifier,)).fetchone()

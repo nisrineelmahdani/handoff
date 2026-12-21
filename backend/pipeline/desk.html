@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+{% if refresh %}<meta http-equiv="refresh" content="3">{% endif %}
+<title>{{ title }} · Handoff</title>
+<style>
+body{background:#fbf9f4;color:#20243a;font:16px/1.55 system-ui;margin:auto;max-width:69rem;padding:1.5rem}
+header,.actions{display:flex;align-items:center;justify-content:space-between;gap:.8rem;flex-wrap:wrap}
+header{border-bottom:1px solid #e1ddd5;padding-bottom:1rem}
+a,summary{color:#5046d4;font-weight:600} summary{cursor:pointer}
+section,details{background:white;border:1px solid #e1ddd5;border-radius:14px;margin:1rem 0;padding:1.15rem}
+h1,h2,p{margin:.4rem 0}h1{letter-spacing:-.035em}h2{font-size:1.07rem}
+button{border:none;padding:.8rem 1rem;background:#5046d4;color:white;border-radius:9px;cursor:pointer;font:inherit}
+button.secondary{background:#eeecff;color:#3930a8}
+pre,code{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.6 ui-monospace,monospace}
+pre{background:#faf9f6;padding:1rem;max-height:30rem;overflow:auto}small{color:#5b5c70}
+.grid{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr))}
+</style></head>
+<body><header><strong>Handoff · Resolution lab</strong><a href="/pipeline">All scenarios</a></header>
+<main><h1>{{ title }}</h1>
+<small>Local demonstration · real native test runs · simulated GitHub and Greptile · no merge</small>
+{% if not run %}
+<div class="grid">
+{% for case, label in labels.items() if not selected or selected == case %}
+<section><h2>{{ label }}</h2><p>{{ risks[case] }}</p>
+<form action="/pipeline/start/{{ case }}{{ suffix }}" method="post"><button>Run {{ label|lower }}</button></form></section>
+{% endfor %}
+</div>
+{% if recent %}
+<details><summary>Recent local runs</summary>
+<ul>{% for identifier, stage, case in recent %}
+<li><a href="/pipeline/{{ identifier }}">{{ labels[case] }} · {{ identifier[:8] }}</a> · {{ stage }}</li>
+{% endfor %}</ul></details>
+{% endif %}
+{% else %}
+<section><h2>{{ run.stage.value }}</h2><small>Attempt {{ run.attempt }} · revision {{ run.revision }}</small>
+<ol>{% for event in run.history %}<li>{{ event.reason }}</li>{% endfor %}</ol></section>
+{% if refresh %}<p role="status">Waiting for local QA. Checking every three seconds.</p>{% endif %}
+{% if stale %}<p role="alert">Evidence is outdated. Retry with current source and tests.</p>{% endif %}
+{% if run.contract %}<section>Requested patch SHA-256 <code>{{ run.contract }}</code><p>Evidence applies to the reviewed fixture and its controls only.</p></section>{% endif %}
+{% macro block(label, value) %}<details><summary>{{ label }}</summary><pre>{{ value }}</pre></details>{% endmacro %}
+{% if run.report %}{{ block("Incident report, evidence and hypothesis", run.report) }}{% endif %}
+{% set proposal = run.proposal %}
+{% if proposal %}
+{{ block("Exact changes · " ~ proposal.path, proposal.diff) }}
+<section><h2>Generated test · lines {{ proposal.evidenceLines|join(", ") }}</h2>
+<p>{{ proposal.trigger }}</p><p>Expected · {{ proposal.expected }}</p></section>
+{{ block("Regression · " ~ proposal.testPath, proposal.test) }}
+<section>Regression SHA-256 <code>{{ proposal.testSha256 }}</code></section>
+{% endif %}
+{% set qa = run.verification %}
+{% if qa %}
+<section><h2>Verification · {{ "outdated" if stale else qa.status }}</h2>
+<p>Executor · {{ qa.get("executor", "unavailable") }} {{ qa.get("reason", "") }}</p>
+<div class="grid">{% for phase in ["before", "after"] %}<div>{{ phase|title }}<pre>{{ qa.get(phase)|pretty }}</pre></div>{% endfor %}</div>
+Candidate SHA-256 <code>{{ qa.get("candidateSha256", "unavailable") }}</code></section>
+{% endif %}
+{% if run.review %}
+<section><h2>Mock Greptile · fixture score {{ run.review.score }}/5</h2>
+<p>Unresolved mock findings · {{ run.review.pending }}</p>
+<p>Live review unavailable in the local demonstration.</p></section>
+{% endif %}
+{% if run.protection %}{{ block("CI evidence · protected and deliberately regressed copies", run.protection|pretty) }}{% endif %}
+<section><h2>Remaining risk</h2><p>{{ risks[run.scenario] }}</p></section>
+<div class="actions"><a href="/pipeline">All scenarios</a>
+{% for action, label in controls %}
+<form action="/pipeline/{{ run.id }}" method="post">
+<input type="hidden" name="revision" value="{{ run.revision }}">
+<button class="{{ 'secondary' if action in ('cancel','reject') else 'primary' }}" name="action" value="{{ action }}">{{ label }}</button>
+</form>
+{% endfor %}</div>
+{% endif %}
+</main></body></html>

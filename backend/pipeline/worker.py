@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import logging
+from hashlib import sha256
 from pathlib import Path
 import tempfile
 
@@ -41,7 +42,9 @@ def demonstrate(run):
 def advance(run):
     target = TARGETS[run.scenario]
     if run.stage == Stage.RECEIVED:
-        logs = (ROOT / target.path).with_name("incident.log").read_text()
+        raw = (ROOT / target.path).with_name("incident.log").read_bytes()
+        run.incident_digest = sha256(raw).hexdigest()
+        logs = raw.decode()
         run.analysis = diagnose(logs)
         run.report = render(run.analysis)
         if run.analysis["scenario"] != run.scenario:
@@ -69,9 +72,11 @@ def advance(run):
         if run.stage == Stage.APPROVED:
             run.review = mock_review(run.verification["candidateSha256"][:40])
             run.checkpoint(Stage.REVIEW, "Parsed a mock review against the mock revision derived from the candidate digest.")
-        elif run.decision == run.review_digest:
+        elif run.review_ready() and run.decision == run.review_signature():
             run.protection = demonstrate(run)
-            if (run.protection["protected"]["status"] == "verified"
+            if not run.current():
+                run.invalidate()
+            elif (run.protection["protected"]["status"] == "verified"
                     and run.protection["reintroduced"]["status"] == "failed"):
                 run.checkpoint(Stage.COMPLETE, "Local CI accepted the fix and rejected the original bug.")
             else:
