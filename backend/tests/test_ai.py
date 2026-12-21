@@ -79,3 +79,9 @@ def test_generated_observations_are_reconstructed_from_reviewed_data():
     assert "Line 1" in report and "GET /orders 500" in report
     assert "connectivity failure" in report and "Was a retry attempted?" in report
     assert "database" not in report.lower() and "503" not in report
+
+
+def test_fallback_respects_comparison_consent():
+    for include in (False, True):
+        report = plan("GET /x 500", baseline="GET /x 200", include=include)["fallback"]
+        assert ("Baseline line 1: GET /x 200" in report) is include

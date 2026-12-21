@@ -97,3 +97,21 @@ def test_manual_mask_undo_updates_evidence(desk):
     assert "/health" not in desk.source.evidence and not desk.source.accepted
     desk.handle("undo")
     assert desk.source.logs == original and "/health" in desk.source.evidence
+
+
+def test_primary_save_tracks_incident_even_with_pending_write(desk):
+    desk.handle("generate")
+    desk.library.save(desk, True)
+    previous = desk.library.primary_id
+    token = desk.library.pending[previous][0]
+    desk.handle("navigate", "logs")
+    desk.handle("logs", "GET /new 503")
+    desk.handle("preview")
+    desk.handle("accept-masks")
+    desk.handle("reviewed")
+    desk.handle("edit", "# Second incident")
+    desk.library.save(desk, True)
+    current = desk.library.primary_id
+    assert current != previous and current in desk.library.pending
+    desk.library.handle(desk, "saved", dict(identifier=previous, token=token, ok=True))
+    assert desk.saved is None and desk.library.primary_id == current

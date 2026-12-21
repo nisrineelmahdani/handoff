@@ -164,3 +164,11 @@ def test_unsupported_repository_or_branch_never_dispatches(fork, branch):
     access = SimpleNamespace(client=lambda permissions: api, repository=repo)
     with pytest.raises(Problem):
         actions.inspect(access, dict(TARGET, action="dispatch", approve=True))
+
+
+@pytest.mark.parametrize("state", [False, None, True])
+def test_prior_thread_requires_explicit_resolution(state):
+    comment = dict(user=USER, body="Check input", commit_id=BASE, id=42, path="a.py")
+    states = {} if state is None else {42: state}
+    review = parse_review("o/r", HEAD, [summary(HEAD)], [comment], states)
+    assert review["pending"] == int(state is not True)

@@ -207,6 +207,8 @@ class Workspace:
 
     def replace(self, values, message):
         self.source.replace(values, message)
+        # A newly supplied incident must never write through to the previous draft.
+        self.library.primary_id = None
         self.update(self.draft)
         self.repository = Repository()
         self.github = None

@@ -60,7 +60,9 @@ def parse_review(repository, head, summaries, comments, resolved):
         review.update(status="reviewed", score=int(score[1]))
         break
     for item in comments:
-        if not bot(item) or item.get("commit_id") != head or item.get("in_reply_to_id"):
+        if not bot(item) or item.get("in_reply_to_id"):
+            continue
+        if item.get("commit_id") != head and resolved.get(item["id"]) is True:
             continue
         body = redact(item.get("body") or "")[:3000]
         state = resolved.get(item["id"])

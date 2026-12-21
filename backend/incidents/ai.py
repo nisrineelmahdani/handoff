@@ -55,7 +55,11 @@ def plan(logs, notes="", baseline=None, include=False):
     if include and baseline is not None:
         parts.append(comparison_prompt(baseline, logs))
     analysis = diagnose(logs)
-    fallback = assemble(logs, analysis, reproduction(notes))
+    steps = reproduction(notes)
+    if include and baseline is not None:
+        comparison = _MARKDOWN.sub(r"\\\g<0>", parts[-1])
+        steps += "\n\n## Baseline comparison\n\n" + comparison
+    fallback = assemble(logs, analysis, steps)
     return {"source": "\n\n".join(parts), "instructions": prompts.DRAFT, "fallback": fallback}
 
 
