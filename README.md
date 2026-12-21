@@ -8,7 +8,7 @@ The on-device draft uses only the redaction preview and runs without a cloud fal
 
 1. Under **Add logs**, open **Try an example** and choose **Checkout**. Handoff fills in the synthetic logs and three reproduction steps. Click **Preview redaction** to see the automatic hostname and bearer-token masks.
 2. In the preview, select `demo_customer_8427` and click **Mask all matches**. Check that the original ID is gone from the preview, then click **Done masking**.
-3. Once Chrome’s on-device model is downloaded, keep Handoff open, turn off Wi-Fi, and click **Generate draft locally**. For a first download, keep Wi-Fi on while Chrome prepares the model. Check the draft for `504`, `409 ORDER_ALREADY_EXISTS`, all three steps, and the redaction placeholders. If the model is unavailable, choose **Write manually** to open a blank Markdown template.
+3. Once Chrome’s on-device model is downloaded, keep Handoff open, turn off Wi-Fi, and click **Generate draft locally**. For a first download, keep Wi-Fi on while Chrome prepares the model. Check the draft for `504`, `409 ORDER_ALREADY_EXISTS`, all three steps, and the redaction placeholders. If the model is unavailable, Python builds an evidence report. **Write manually** opens a blank Markdown template.
 4. Reconnect, choose **More actions → Polish in cloud**, and read **What will be sent**. Try **Cancel** first, then reopen the review and choose **Send to cloud** when you’re ready.
 5. Inspect the cloud diff and click **Accept polished draft**. Click **Save draft**, reload the page, and reopen the report under **Saved drafts** in the same browser profile.
 
@@ -27,7 +27,7 @@ npm ci
 .venv/bin/python -m backend.local
 ```
 
-Open [the issue desk](http://localhost:3000) or [the resolution lab](http://localhost:3000/pipeline). For Firebase or GitHub configure the applicable entries from .env.example in .env.local. Keep existing environment files private.
+Open [the issue desk](http://localhost:3000). Choose **Resolution lab** to run reference regressions alongside the open draft. When a reviewed full-file patch matches, **Verify this exact patch locally** opens its matching case. For Firebase or GitHub configure the applicable entries from .env.example in .env.local. Keep existing environment files private.
 
 ## Firebase setup
 
