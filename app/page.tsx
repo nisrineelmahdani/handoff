@@ -242,7 +242,8 @@ export default function Home() {
     ? preview.text.slice(preview.baselineRange.start, preview.baselineRange.end)
     : undefined;
   const previewNotes = preview && preview.notesStart !== null ? preview.text.slice(preview.notesStart).trim() : "";
-  type Analysis = { analysis?: string; evidence: Record<string, EvidenceLine[]>; comparison: ReturnType<typeof compareRuns> };
+  const [lab, setLab] = useState<string>();
+  type Analysis = { scenario?: string; analysis?: string; evidence: Record<string, EvidenceLine[]>; comparison: ReturnType<typeof compareRuns> };
   const [analysis, setAnalysis] = useState<{ source: SourcePreview; data: Analysis }>();
   useEffect(() => {
     if (!preview || previewLogs === undefined) return;
@@ -839,7 +840,7 @@ export default function Home() {
           <p className="tagline"><strong>The Issue Desk</strong> <span>From raw logs to a shareable issue.</span></p>
         </div>
         <div className="header-tools">
-          <a className="button" href="/pipeline">Resolution lab</a>
+          <button type="button" aria-expanded={!!lab} onClick={() => setLab(lab ? undefined : "/pipeline")}>Resolution lab</button>
           <span className="demo-tag">#BuildHybridAI</span>
           {!online && <span className="offline-label" role="status">Offline</span>}
           <button type="button" aria-expanded={showSaved} aria-controls="workspace-saved-drafts" onClick={() => {
@@ -849,6 +850,11 @@ export default function Home() {
         </div>
       </header>
 
+      {lab && <section className="flow compact" aria-label="Local verification">
+        <p>Reference fixtures only · your logs and patches stay in the desk. GitHub and Greptile are simulated here.</p>
+        <iframe key={lab} title="Resolution lab" src={lab} referrerPolicy="no-referrer"
+          style={{width:"100%", height:"65vh", border:"1px solid #e1ddd5", borderRadius:14}} />
+      </section>}
       <nav className="workflow" aria-label="Report workflow">
         <ol>
           {workflow.map(([key, label], index) => {
@@ -998,6 +1004,10 @@ export default function Home() {
         <aside className="panel source-summary" aria-labelledby="source-summary-heading">
           <div className="panel-body flow compact">
             <h2 id="source-summary-heading">Redacted source</h2>
+            {active?.scenario && <button type="button" onClick={() => {
+              setLab("/pipeline?case=" + active.scenario);
+              window.scrollTo(0, 0);
+            }}>Check {active.scenario} reference regression</button>}
             {active?.analysis && <details><summary>Local incident analysis</summary>
               <pre className="source-preview">{active.analysis}</pre>
             </details>}

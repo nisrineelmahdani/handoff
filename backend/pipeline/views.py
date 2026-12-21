@@ -16,7 +16,7 @@ router = APIRouter(prefix="/pipeline")
 LABELS = {"webhook": "Duplicate webhook delivery", "profile": "Missing Python profile",
           "checkout": "Checkout timeout and retry"}
 HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "same-origin",
-           "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'"}
+           "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'self'"}
 
 
 def local(request):
@@ -47,7 +47,7 @@ pre,code{{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.6 ui-monospace
 pre{{background:#faf9f6;padding:1rem;max-height:30rem;overflow:auto}}small{{color:#5b5c70}}
 .grid{{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr))}}
 </style></head><body><header><strong>Handoff · Resolution lab</strong>
-<a href="/">Return to the issue desk</a></header><main>
+<a href="/pipeline">All scenarios</a></header><main>
 <h1>{escape(title)}</h1><small>Local demonstration · real native test runs · simulated GitHub and Greptile · no merge</small>
 {content}</main></body></html>""", headers=HEADERS)
 
@@ -112,9 +112,10 @@ Candidate SHA-256 <code>{escape(qa['candidateSha256'])}</code></section>""")
 @router.get("")
 def home(request: Request):
     local(request)
+    selected = request.query_params.get("case")
     cards = "".join(f"""<section><h2>{label}</h2><p>{RISKS[name]}</p>
 <form action="/pipeline/start/{name}" method="post"><button>Run {label.lower()}</button></form></section>"""
-                    for name, label in LABELS.items())
+                    for name, label in LABELS.items() if selected not in LABELS or name == selected)
     return page("Incident resolution", '<div class="grid">' + cards + '</div>')
 
 

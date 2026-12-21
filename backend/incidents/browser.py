@@ -9,7 +9,8 @@ from .reports import evidence_report
 
 
 def analyze(logs, baseline=None):
-    return {"analysis": render(diagnose(logs, baseline)), "evidence": evidence(logs),
+    diagnosis = diagnose(logs, baseline)
+    return {"scenario": diagnosis["scenario"], "analysis": render(diagnosis), "evidence": evidence(logs),
             "comparison": compare(baseline, logs) if baseline is not None else None}
 
 

@@ -46,14 +46,19 @@ try {
   console.log("Profile report and scoped repair passed without a cloud call");
 
   for (const name of ["Duplicate webhook delivery", "Missing Python profile", "Checkout timeout and retry"]) {
-    await page.goto(origin + "/pipeline");
-    await click("Run " + name.toLowerCase());
-    await click("Approve mock draft");
-    await page.getByText(/Mock Greptile · fixture score/).waitFor();
-    await click("Approve local regression check");
-    await page.getByText("Regression protection demonstrated", { exact: true }).waitFor();
-    await page.getByText(/CI evidence · protected/).click();
-    await page.getByText(/"status": "failed"/).waitFor();
+    await click("Resolution lab");
+    const lab = page.frameLocator('iframe[title="Resolution lab"]');
+    const run = label => lab.getByRole("button", { name: label }).click();
+    await run("Run " + name.toLowerCase());
+    await run("Approve mock draft");
+    await lab.getByText(/Mock Greptile · fixture score/).waitFor();
+    await run("Approve local regression check");
+    await lab.getByText("Regression protection demonstrated", { exact: true }).waitFor();
+    await lab.getByText(/CI evidence · protected/).click();
+    await lab.getByText(/"status": "failed"/).waitFor();
+    await click("Resolution lab");
+    assert.match(await page.locator("#issue-draft").inputValue(), /Why did the handler receive None/);
+    assert.equal(page.url(), origin + "/");
     console.log(name, "· local approval and CI replay passed");
   }
   assert.deepEqual(errors, []);
