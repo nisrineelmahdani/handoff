@@ -35,7 +35,8 @@ type Inspection = {
     findings: { id: number; path: string; body: string; resolved: boolean | null }[] };
 };
 
-export function GitHubDraftPr({ candidate, source, onSource, busy, onCorrection }: {
+export function GitHubDraftPr({ logs, candidate, source, onSource, busy, onCorrection }: {
+  logs: string;
   candidate: DraftPrCandidate | null;
   source: GitHubSource | null;
   onSource: (source: GitHubSource | null) => void;
@@ -44,6 +45,7 @@ export function GitHubDraftPr({ candidate, source, onSource, busy, onCorrection 
 }) {
   const [account, setAccount] = useState<{ login: string; repository: string }>();
   const [base, setBase] = useState("");
+  const [index, setIndex] = useState<{sha: string; matches: string[]}>();
   const [path, setPath] = useState("");
   const [issue, setIssue] = useState("");
   const [pending, setPending] = useState(false);
@@ -94,7 +96,15 @@ export function GitHubDraftPr({ candidate, source, onSource, busy, onCorrection 
             <p>Signed in as <strong>{account.login}</strong> for <strong>{account.repository}</strong>.</p>
             <div className="field">
               <label htmlFor="github-base">Base branch</label>
-              <input id="github-base" value={base} onChange={(event) => setBase(event.target.value)} disabled={busy || pending} />
+              <input id="github-base" value={base} onChange={(event) => {setIndex(undefined); setBase(event.target.value)}} disabled={busy || pending} />
+              <button type="button" disabled={busy || pending || !base.trim()} onClick={() => void perform(async () => {
+                const tree = await requestGitHub<{sha: string; paths: string[]}>({action:"paths", base:base.trim()});
+                const matches = await localPython<string[]>("paths", {logs, paths:tree.paths});
+                setIndex({sha:tree.sha, matches});
+              })}>Match stack frames locally against GitHub paths</button>
+              {index && (index.matches.length ? index.matches.map(file =>
+                <button type="button" key={file} onClick={() => setPath(file)}>{file}</button>)
+                : <p>No matching source paths. Enter one manually.</p>)}
               <label htmlFor="github-file">File path</label>
               <input id="github-file" placeholder="src/checkout.ts" value={path} onChange={(event) => setPath(event.target.value)} disabled={busy || pending} />
               <label htmlFor="github-issue">GitHub issue URL (optional)</label>
@@ -102,7 +112,7 @@ export function GitHubDraftPr({ candidate, source, onSource, busy, onCorrection 
             </div>
             <div className="actions">
               <button type="button" disabled={busy || pending || !base.trim() || !path.trim()} onClick={() => void perform(async () => {
-                const fetched = await requestGitHub<GitHubSource>({ action: "fetch", base: base.trim(), path: path.trim() });
+                const fetched = await requestGitHub<GitHubSource>({ action: "fetch", revision:index?.sha, base: base.trim(), path: path.trim() });
                 setUrl("");
                 onSource(fetched);
               })}>Fetch GitHub file</button>

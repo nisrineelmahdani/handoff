@@ -1,13 +1,11 @@
 """Identify source locations and produce bounded edits for supported incident contracts."""
 
-import ast
-import re
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 
 from .incidents.ai import excerpt_patch
-from .incidents.engine import redact
+from .incidents.inspection import locate
 from .incidents.repairs import repair
 from .verification.generate import generate
 
@@ -45,38 +43,9 @@ TARGETS = {
 }
 
 
-def functions(path, source):
-    if path.endswith(".py"):
-        try:
-            module = ast.parse(source)
-        except (SyntaxError, ValueError):
-            return []
-        return [(node.name, node.lineno, node.end_lineno) for node in ast.walk(module)
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
-    if path.endswith((".js", ".mjs", ".ts", ".tsx", ".jsx")):
-        starts = []
-        for line, text in enumerate(source.splitlines(), 1):
-            match = re.match(r"^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\s+|const\s+)([\w$]+)\s*(?:\(|=\s*(?:async\s+)?\()", text)
-            if match:
-                starts.append((match[1], line))
-        return [(name, line, starts[i+1][1]-1 if i+1 < len(starts) else len(source.splitlines()))
-                for i, (name, line) in enumerate(starts)]
-    return []
-
-
 def context(path, source, analysis):
-    """Rank frames and known entry points. Only masked excerpts enter the AI context."""
     target = TARGETS.get(analysis.get("scenario"))
-    frames = [f for f in analysis["frames"] if f["file"].endswith(path)]
-    lines = redact(source).splitlines()
-    candidates = []
-    for name, start, end in functions(path, source):
-        score = 2 if target and target.function == name else 0
-        score += sum(3 for frame in frames if start <= frame["line"] <= end)
-        if score:
-            candidates.append(dict(name=name, start=start, end=end, score=score,
-                                   excerpt="\n".join(lines[start-1:min(end, start+79)])))
-    return sorted(candidates, key=lambda c: -c["score"])[:5]
+    return locate(path, source, analysis, target.function if target else None)
 
 
 def propose(analysis, path, source):

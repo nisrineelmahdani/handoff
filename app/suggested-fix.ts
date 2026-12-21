@@ -1,5 +1,6 @@
 export type FixSource = { path: string; excerpt: string };
 export type FixSuggestion = {
+  origin: string;
   verify: string;
   change: string;
   test: string;
@@ -28,5 +29,5 @@ export function appendSuggestedFix(markdown: string, suggestion: FixSuggestion) 
   const section = fixSections.map(([key, title]) =>
     `### ${title}\n\n${suggestion[key].replace(/[\\`*_{}\[\]<>()#+.!|~&]/g, "\\$&")}`,
   ).join("\n\n");
-  return `${markdown.trimEnd()}\n\n## Suggested fix\n\n${section}\n`;
+  return `${markdown.trimEnd()}\n\n## Suggested fix · ${suggestion.origin}\n\n${section}\n`;
 }

@@ -201,12 +201,31 @@ def handle(access, data):
     repo = access.repository
     if action == "status":
         return dict(login=access.user["login"], repository=repo["full_name"], base=repo["default_branch"])
-    if action not in ("fetch", "review", "open"):
+    if action not in ("paths", "fetch", "review", "open"):
         raise Problem("Invalid GitHub action.")
     api = access.client(dict(contents="write", pull_requests="write") if action == "open" else dict(contents="read"))
+    if action == "paths":
+        base, _ = target(dict(data, path="index"))
+        sha = ref(api, base)
+        tree = api("/git/commits/" + sha)["tree"]["sha"]
+        listing = api("/git/trees/" + tree + "?recursive=1")
+        paths = []
+        for entry in listing["tree"]:
+            path = entry["path"]
+            if (entry["type"] == "blob" and entry["mode"] in {"100644", "100755"}
+                    and entry.get("size", 0) <= 24000 and valid_path(path)
+                    and path.endswith((".py", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs"))
+                    and not any(part.startswith(".") or part in {"vendor", "node_modules"}
+                                for part in path.split("/"))):
+                paths.append(path)
+        if listing.get("truncated") or len(paths) > 5000:
+            raise Problem("Incomplete source index. Select a path manually.", 409)
+        return dict(sha=sha, paths=paths)
     if action == "fetch":
         base, path = target(data)
         sha = ref(api, base)
+        if data.get("revision") and data["revision"] != sha:
+            raise Problem("Source index is stale. Match stack frames again.", 409)
         text = read_file(api, sha, path)[2]
         return dict(repository=repo["full_name"], base=base, sha=sha, path=path, excerpt=text)
     if action == "review":

@@ -109,23 +109,34 @@ def excerpt_patch(path, excerpt, replacement):
 
 def suggestion(text, source=None):
     raw = re.sub(r"^```(?:json)?\s*(.*?)\s*```$", r"\1", text.strip(), flags=re.S | re.I)
+    if len(raw) > 100000:
+        raise ValueError("Oversized model response")
     fields = json.loads(raw)
-    result = {}
+    result = {"origin": "AI-generated proposal"}
     for key in ("verify", "change", "test"):
         if not isinstance(fields, dict) or not isinstance(fields.get(key), str) or not fields[key].strip():
             raise ValueError("Missing fix guidance")
-        result[key] = fields[key].strip()
+        result[key] = redact(fields[key].strip())
     if source:
         patch = None
         if isinstance(fields.get("replacement"), str):
-            patch = excerpt_patch(source["path"], source["excerpt"], fields["replacement"])
+            replacement = fields["replacement"]
+            if redact(replacement) != replacement:
+                raise ValueError("Unexpected sensitive data in proposal")
+            if source["path"].endswith(".py"):
+                import ast
+                try:
+                    ast.parse(replacement)
+                except (SyntaxError, RecursionError, ValueError):
+                    return dict(result, needed="Review Python syntax before preparing a patch.")
+            patch = excerpt_patch(source["path"], source["excerpt"], replacement)
         if patch:
             result["patch"] = patch
         elif not source["path"]:
             result["needed"] = "Provide the excerpt’s repository-relative file path for a patch."
         else:
             reason = fields.get("needed")
-            result["needed"] = reason.strip() if isinstance(reason, str) and reason.strip() else (
+            result["needed"] = redact(reason.strip()) if isinstance(reason, str) and reason.strip() else (
                 "Provide the code that handles the failing request and the relevant retry or persistence logic.")
     return result
 
@@ -155,7 +166,7 @@ def local_repair(logs, path, source):
     patch = excerpt_patch(path, masked, changed)
     if not patch:
         raise ValueError("Cannot safely construct the change")
-    return {"verify": analysis["missing"][0],
+    return {"origin": "Deterministic repair", "verify": analysis["missing"][0],
             "change": {"profile": "Return a validation response before accessing the missing profile.",
                        "checkout": "Return the persisted order for retries of the same checkout key.",
                        "webhook": "Return the matching record on repeated delivery of the same event."}[scenario],

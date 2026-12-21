@@ -287,6 +287,7 @@ export default function Home() {
   const [fixMaskHistory, setFixMaskHistory] = useState<string[]>([]);
   const [fixResult, setFixResult] = useState<FixSuggestion | null>(null);
   const repairRequest = useRef(0);
+  const [inspection, setInspection] = useState("");
   const [fixFeedback, setFixFeedback] = useState("");
   const canSuggestFix = draft !== null && reportSections(draft)[0].present;
   const outgoing = cloudReview
@@ -336,6 +337,7 @@ export default function Home() {
   }
 
   function invalidateReport(message: string) {
+    repairRequest.current++; setInspection("");
     inputVersion.current += 1;
     setSourceVersion(inputVersion.current);
     clearLocalGeneration();
@@ -526,10 +528,20 @@ export default function Home() {
   }
 
   function chooseFixContext(context: typeof fixContext) {
+    setInspection("");
     repairRequest.current++; setFixContext(context);
     setFixResult(null);
     setPrCandidate(null);
     setFixFeedback("");
+  }
+
+  async function inspectSource() {
+    const source = fixContext === "github" ? githubSource : {path:fixPath.trim(), excerpt:fixExcerpt};
+    if (!source) return;
+    const request = ++repairRequest.current;
+    const result = await localPython<string>("inspect", {logs:previewLogs ?? "", path:source.path, source:source.excerpt})
+      .catch(() => "Local source inspection unavailable.");
+    if (request === repairRequest.current) setInspection(result);
   }
 
   async function suggestLocally() {
@@ -1119,11 +1131,11 @@ export default function Home() {
                   <label><input type="radio" name="fix-context" checked={fixContext === "github"} disabled={isPolishing} onChange={() => chooseFixContext("github")} /> GitHub file</label>
                 </fieldset>
                 <div hidden={fixContext !== "github"}>
-                  <GitHubDraftPr candidate={prCandidate} source={githubSource} busy={!online || isPolishing || isGenerating}
+                  <GitHubDraftPr logs={previewLogs ?? ""} candidate={prCandidate} source={githubSource} busy={!online || isPolishing || isGenerating}
                     onCorrection={guidance => openCloudReview("fix", guidance)}
                     onSource={(source) => {
                       updateDraft(activeMarkdown.current);
-                      setGithubSource(source);
+                      repairRequest.current++; setInspection(""); setGithubSource(source);
                     }} />
                 </div>
                 {fixContext === "paste" && (
@@ -1132,18 +1144,21 @@ export default function Home() {
                     <input id="fix-path" type="text" value={fixPath} disabled={isPolishing} maxLength={240}
                       aria-invalid={!validFixPath(fixPath.trim())}
                       onChange={(event) => {
-                        repairRequest.current++; setFixPath(event.target.value);
+                        setInspection(""); repairRequest.current++; setFixPath(event.target.value);
                         setFixResult(null);
                       }} />
                     {!validFixPath(fixPath.trim()) && <p role="alert">Enter a repository-relative path such as src/checkout.ts.</p>}
                     <label htmlFor="fix-excerpt">Source excerpt</label>
                     <textarea id="fix-excerpt" rows={5} value={fixExcerpt} disabled={isPolishing}
                       onChange={(event) => {
-                        repairRequest.current++; setFixExcerpt(event.target.value);
+                        setInspection(""); repairRequest.current++; setFixExcerpt(event.target.value);
                         setFixResult(null);
                       }} />
                   </div>
                 )}
+                {fixContext !== "logs" && <button type="button" disabled={isPolishing ||
+                  (fixContext === "github" ? !githubSource : !fixExcerpt)} onClick={inspectSource}>Identify affected functions</button>}
+                {inspection && <pre className="source-preview">{inspection}</pre>}
                 {fixContext !== "logs" && <button type="button" disabled={isGenerating || isPolishing}
                   onClick={suggestLocally}>Check for a local repair</button>}
                 {fixFeedback && !fixResult && <p role="status">{fixFeedback}</p>}
@@ -1154,7 +1169,7 @@ export default function Home() {
                   onClick={() => openCloudReview("fix")}>Review fix request</button>
                 {fixResult && (
                   <section className="flow compact" aria-labelledby="fix-result-heading">
-                    <h4 id="fix-result-heading" ref={fixHeading} tabIndex={-1}>Suggested fix for review</h4>
+                    <h4 id="fix-result-heading" ref={fixHeading} tabIndex={-1}>{fixResult.origin} · review required</h4>
                     <dl className="flow compact">
                       {fixSections.map(([key, label]) => (
                         <div key={key}><dt>{label}</dt><dd>{fixResult[key]}</dd></div>

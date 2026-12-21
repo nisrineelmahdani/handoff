@@ -6,8 +6,8 @@ import re
 from .engine import _REQUEST, _STATUS, compare, redact
 from .reports import evidence_report
 
-_FRAME = re.compile(r'File "([^"]+)", line (\d+)(?:, in ([^\s]+))?'
-                    r'|\bat (?:(\S+) \()?([^ ()]+\.[cm]?[jt]s):(\d+):\d+\)?')
+_FRAME = re.compile(r'File "([^"]+)", line (\d{1,9})(?:, in ([^\s]+))?'
+                    r'|\bat (?:(\S+) \()?([^ ()]+\.[cm]?[jt]sx?):(\d{1,9}):\d+\)?')
 _ERROR = re.compile(r"\b(?:[\w.]*(?:Error|Exception)|fatal|panic|failed|timeout|Traceback)\b", re.I)
 _SERVICE = re.compile(r"\b(?:service|component|module)=([\w.-]+)")
 _SIGNALS = {
@@ -73,6 +73,23 @@ def classify(logs, rows):
     return None
 
 
+def category(rows):
+    rules = (
+        ("Resource exhaustion", r"out of memory|memoryerror|no space left|emfile", ()),
+        ("Database contention", r"deadlock|database is locked|lock wait timeout", ()),
+        ("Dependency timeout", r"timed? ?out|etimedout", (408, 504)),
+        ("Access denied", r"permissionerror|unauthorized|forbidden", (401, 403)),
+        ("Rate limiting", r"rate limit|too many requests", (429,)),
+        ("Invalid input", r"validationerror|invalid input", (400, 422)),
+        ("Runtime exception", r"\b\w+(?:error|exception)\b", ()),
+        ("Server error", r"internal server error", range(500, 600)),
+    )
+    for label, pattern, statuses in rules:
+        if any(r["status"] in statuses or re.search(pattern, r["message"], re.I) for r in rows):
+            return label
+    return "Unclassified"
+
+
 def diagnose(logs, baseline=None):
     logs = redact(logs)
     rows = list(parse_lines(logs))
@@ -95,7 +112,7 @@ def diagnose(logs, baseline=None):
         if any(r["path"] for r in signals):
             steps = ["Replay the failing request in a safe test environment using synthetic inputs.",
                      "Compare the response with a known successful request."]
-    return {"scenario": scenario, "severity": severity, "hypothesis": hypothesis,
+    return {"category": scenario or category(rows), "scenario": scenario, "severity": severity, "hypothesis": hypothesis,
             "components": components[:20], "frames": frames[:25], "confirmed": signals[:50],
             "signalCount": len(signals), "steps": steps, "missing": missing,
             "comparison": compare(redact(baseline), logs) if baseline is not None else None}
@@ -107,7 +124,7 @@ def render(analysis):
         return re.sub(r"([\\`*_{}\[\]<>()#+.!|~&])", r"\\\1", value)
 
     lines = ["# Incident analysis", "", f"Provisional severity — {analysis['severity']}",
-             "", "## Confirmed evidence"]
+             f"Incident class — {analysis['category']}", "", "## Confirmed evidence"]
     for row in analysis["confirmed"]:
         lines.append(f"- Line {row['line']} — {escape(row['message'])}")
     if not analysis["confirmed"]:
