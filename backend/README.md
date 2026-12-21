@@ -4,7 +4,7 @@ Run from the repository root on macOS or Linux with Python 3.14, Node 26, npm an
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install -r backend/requirements-test.txt
+.venv/bin/python -m pip install -c backend/constraints-local.txt -r backend/requirements-test.txt
 npm ci
 .venv/bin/python -m backend.local
 ```
@@ -20,7 +20,7 @@ The lab and local evidence processing need no cloud credentials. Firebase AI, Fi
 3. Model inference defaults to the device. There is no automatic cloud fallback. Cloud polishing or advice requires a separate review of the exact outgoing text. Saving a draft is a separate explicit Firestore write. The Python privacy check blocks these operations when it cannot run or detects remaining recognized secrets. Pattern masking cannot guarantee removal of arbitrary sensitive information.
 4. FastAPI listens on loopback port 8100. Next.js rewrites the GitHub and lab paths to it. No HTTP endpoint accepts raw incident logs for analysis. The GitHub adapter receives branch selections, approved report text, test proposals and patches. It rechecks repository permissions, original file content, revision and review proof. OAuth state and opaque sessions are process-local. Use one API process. Restarting requires a new sign-in.
 5. The QA worker is a separate Python process. It reads local lab jobs from SQLite under `.handoff/local.db`. The lab accepts a scenario selection, an optional reviewed patch digest and versioned decisions. No browser-provided code runs in FastAPI. The lab stores synthetic evidence and decisions locally. Changing the source, test or proposal invalidates approval. Cancellation invalidates pending results. A native child already running may finish before its result is discarded.
-6. A Python-rendered console at `/pipeline` uses ordinary forms, short refreshes for active work and versioned decisions. It uses the existing colors and typography without requiring an additional browser framework. It evaluates a Python-led frontend for operational review. The existing issue editor remains in React for file handling, selections, Firebase and browser AI. Jinja2 and HTMX are not required.
+6. A Python-rendered console at `/pipeline` uses ordinary forms, short refreshes for active work and versioned decisions. It uses the existing colors and typography without requiring an additional browser framework. It evaluates a Python-led frontend for operational review. The existing issue editor remains in React for file handling, selections, Firebase and browser AI. FastAPI renders the panel with an autoescaped Jinja2 template. Ordinary form submissions and a refresh during active work keep it usable without client scripts.
 
 ## Work from an incident
 
@@ -54,7 +54,7 @@ export HANDOFF_PYTHON_IMAGE=sha256:REPLACE_WITH_64_HEX_DIGITS
 .venv/bin/python -m backend.verification.replay
 ```
 
-Check for the docker executor, expected image IDs, passing controls, verified repairs and rejected regressions before relying on this mode. The CLI connects only through a local Unix socket and uses an empty temporary configuration. No image pulls, host credentials or repository mounts are requested. The read-only fixture mount contains the handler, suite and, for Node, reviewed reporter. Runs have a five-second default timeout, no network, a non-root user, dropped capabilities, read-only root, 16 MiB temporary filesystem, half a CPU, 256 MiB of memory and a 64-process limit. Timeouts trigger forced container cleanup. Missing images, daemon errors and invalid results fail verification. Mock CLI tests validate the command and result handling only. Arbitrary code remains disabled in every mode.
+Check for the docker executor, expected image IDs, passing controls, verified repairs and rejected regressions before relying on this mode. The CLI connects only through a local Unix socket and uses an empty temporary configuration. No image pulls, host credentials or repository mounts are requested. The read-only fixture mount contains the handler, suite and, for Node, reviewed reporter. Runs have a five-second default timeout, no network, a non-root user, dropped capabilities, read-only root, 16 MiB temporary filesystem, half a CPU, 256 MiB of memory and a 64-process limit. Timeouts trigger forced container cleanup. Missing images, daemon errors and invalid results fail verification. Run `.venv/bin/python -m backend.verification.isolation_check` on the reviewed Debian-based images to exercise the real container restrictions, timeouts and all three native suites. See the [validation report](../docs/local-validation.md) for the tested image digests. Arbitrary code remains disabled in every mode.
 
 ## Frontend boundary
 
