@@ -1,4 +1,4 @@
-"""Python counterpart of issueLink in app/api/github/route.ts."""
+"""Normalize issue links before including them in a pull request."""
 
 import re
 from urllib.parse import urlsplit

@@ -2,15 +2,16 @@
 
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import Markdown from "react-markdown";
-import { linkLogEvidence, logEvidence, type EvidenceLine } from "./log-evidence";
-import { reportSections } from "./report-markdown";
+import { linkLogEvidence, type EvidenceLine } from "./log-evidence";
+import type { Section } from "./report-markdown";
 
 export function MarkdownEditor({
   id,
   label,
   markdown,
   onChange,
-  sourceLogs,
+  sections,
+  evidenceIndex,
   onJumpToEvidence,
   actions,
 }: {
@@ -18,26 +19,22 @@ export function MarkdownEditor({
   label: string;
   markdown: string;
   onChange: (markdown: string) => void;
-  sourceLogs?: string;
+  sections?: Section[];
+  evidenceIndex?: Record<string, EvidenceLine[]>;
   onJumpToEvidence?: (line: EvidenceLine) => void;
   actions?: ReactNode;
 }) {
   const [preview, setPreview] = useState(false);
   const [selectedEvidence, setSelectedEvidence] = useState<string>();
   const editor = useRef<HTMLTextAreaElement>(null);
-  const evidence = useMemo(() => logEvidence(sourceLogs ?? ""), [sourceLogs]);
+  const evidence = useMemo(() => new Map(Object.entries(evidenceIndex ?? {})), [evidenceIndex]);
   const evidencePlugin = useMemo(() => linkLogEvidence(evidence), [evidence]);
   const matches = selectedEvidence ? evidence.get(selectedEvidence) : undefined;
 
-  function editSection(section: ReturnType<typeof reportSections>[number]) {
+  function editSection(section: Section) {
     setSelectedEvidence(undefined);
-    let range = section.range;
-    if (!range) {
-      const updated = `${markdown.trimEnd()}\n\n## ${section.label}\n\n`.trimStart();
-      onChange(updated);
-      range = { start: updated.length, end: updated.length };
-    }
-    const { start, end } = range;
+    if (section.updated) onChange(section.updated);
+    const { start, end } = section.range;
     setPreview(false);
     requestAnimationFrame(() => {
       editor.current?.focus();
@@ -97,8 +94,10 @@ export function MarkdownEditor({
       {actions}
       <section className="report-checklist" aria-labelledby={`${id}-checklist`}>
         <h3 id={`${id}-checklist`}>Report checklist</h3>
+        {markdown && !sections && <p>Checking locally…</p>}
+        {sections?.length === 0 && <p>Local checklist unavailable.</p>}
         <ul>
-          {reportSections(markdown).map((section) => (
+          {sections?.map((section) => (
             <li key={section.label}>
               <span>{section.label} <small>{section.present ? "Present" : "Missing"}</small></span>
               <button type="button" onClick={() => editSection(section)}>Edit<span className="sr-only"> {section.label}</span></button>

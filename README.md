@@ -1,14 +1,38 @@
 # Handoff
 
-Handoff turns developer logs into editable Markdown bug reports. It previews masked bearer tokens and internal hostnames, uses Chrome's on-device model to draft the issue, and can polish an approved draft with Firebase AI Logic. You can copy the Markdown or save it to reopen later in the same browser profile.
+[Academic guide and reproducible demonstrations](docs/academic-guide.md) · [Local validation report](docs/local-validation.md)
 
-The on-device draft uses only the redaction preview and runs without a cloud fallback. Cloud polishing sends the exact draft shown in the confirmation panel. Saving stores the report title, Markdown, and server-generated update time in Firestore. Review the preview and report before sharing or saving real logs.
+Handoff turns developer logs into editable issue reports and helps a reviewer check a proposed repair. Python runs in the browser for incident analysis and on the local machine for repository integration and regression verification.
+
+**Start without credentials.** Follow [Run locally](#run-locally), open the desk and choose **Resolution lab**. The three bundled cases use real Python and JavaScript regression tests with explicitly simulated GitHub and Greptile decisions. To exercise the full workflow with source files, follow the [three demonstrations](docs/academic-guide.md#three-demonstrations).
+
+## Architecture
+
+```mermaid
+flowchart LR
+    User[Browser events] --> Bridge[React and browser adapters]
+    Bridge --> Desk[Python workspace in a tab-local Pyodide worker]
+    Desk --> View[View and requested operations]
+    View --> Bridge
+    Bridge -->|On-device inference| Model[Chrome model]
+    Bridge -->|Explicit approved requests| Firebase[Firebase AI or Firestore]
+    Bridge -->|Repository operations and reviewed contract IDs| API[Loopback FastAPI]
+    API --> UI[Jinja2 review panel]
+    API --> DB[(SQLite)]
+    DB --> QA[Python QA worker]
+    QA --> Tests[Reviewed Python and Node suites]
+    API -->|Optional authorized actions| Repo[GitHub and Greptile evidence]
+```
+
+The worker owns incident state, masking, report generation, proposal review, saved-draft decisions and GitHub request preparation. React renders its view and connects browser APIs. FastAPI independently checks permissions, file revisions and approval proofs. See the [complete pipeline](docs/academic-guide.md#pipeline) and [privacy boundaries](backend/README.md#where-data-goes).
+
+Raw logs remain in the tab. Review masks carefully before sharing. Cloud polishing sends the exact approved text. Saving writes the report title, Markdown and server-generated update time to Firestore. A reload clears unsaved editor state. SQLite retains local fixture runs and their decisions.
 
 ## Try Handoff
 
 1. Under **Add logs**, open **Try an example** and choose **Checkout**. Handoff fills in the synthetic logs and three reproduction steps. Click **Preview redaction** to see the automatic hostname and bearer-token masks.
 2. In the preview, select `demo_customer_8427` and click **Mask all matches**. Check that the original ID is gone from the preview, then click **Done masking**.
-3. Once Chrome’s on-device model is downloaded, keep Handoff open, turn off Wi-Fi, and click **Generate draft locally**. For a first download, keep Wi-Fi on while Chrome prepares the model. Check the draft for `504`, `409 ORDER_ALREADY_EXISTS`, all three steps, and the redaction placeholders. If the model is unavailable, choose **Write manually** to open a blank Markdown template.
+3. Once Chrome’s on-device model is downloaded, keep Handoff open, turn off Wi-Fi, and click **Generate draft locally**. For a first download, keep Wi-Fi on while Chrome prepares the model. Check the draft for `504`, `409 ORDER_ALREADY_EXISTS`, all three steps, and the redaction placeholders. If the model is unavailable, Python builds an evidence report. **Write manually** opens a blank Markdown template.
 4. Reconnect, choose **More actions → Polish in cloud**, and read **What will be sent**. Try **Cancel** first, then reopen the review and choose **Send to cloud** when you’re ready.
 5. Inspect the cloud diff and click **Accept polished draft**. Click **Save draft**, reload the page, and reopen the report under **Saved drafts** in the same browser profile.
 
@@ -18,14 +42,31 @@ The screenshot uses synthetic checkout data and a simulated cloud response.
 
 ## Run locally
 
-Use Node.js 20.9 or newer and a supported desktop Chrome with its on-device model available. Follow the [Firebase AI Logic desktop Chrome setup guide](https://firebase.google.com/docs/ai-logic/hybrid/web/get-started) if the local model needs to download.
+Use Python 3.14, Node 26, npm and OpenSSL. Follow the [Python application guide](backend/README.md) for setup, architecture, data handling and tests. The local resolution lab uses synthetic input, native Python and Node tests, and explicitly mocked external reviews. Firebase and GitHub credentials are optional for this lab.
 
 ```sh
+python3.14 -m venv .venv
+.venv/bin/python -m pip install -c backend/constraints-local.txt -r backend/requirements-test.txt
 npm ci
-cp .env.example .env.local
+.venv/bin/python -m backend.local
 ```
 
-Complete the Firebase setup below, then run `npm run dev` and open [http://localhost:3000](http://localhost:3000). Use the `localhost` hostname for the cloud demo.
+Open [the issue desk](http://localhost:3000). Choose **Resolution lab** to run reference regressions alongside the open draft. When a reviewed full-file patch matches, **Verify this exact patch locally** opens its matching case. For Firebase or GitHub configure the applicable entries from .env.example in .env.local. Keep existing environment files private.
+
+For an isolated run, use the [pinned Docker setup](docs/academic-guide.md#reproduce-the-local-environment). Without configured images the default local runner accepts only digest-pinned native fixtures. Arbitrary source execution stays disabled in both modes.
+
+## Verify the installation
+
+```sh
+.venv/bin/python -m pytest -q
+.venv/bin/python -m backend.verification.replay
+npm run lint
+npm run build
+node scripts/test-local-python.mjs
+.venv/bin/python -m backend.local --production
+```
+
+Stop the development launcher before starting the production launcher. With Chrome installed, run `node scripts/browser-smoke.mjs` in another terminal. This test blocks external requests and intercepts GitHub review calls locally. See the [validation report](docs/local-validation.md) for the scope of testing.
 
 ## Firebase setup
 
@@ -62,4 +103,4 @@ If your sandbox blocks Turbopack from binding a local worker port, run `npm run 
 
 Configure a GitHub App with **Contents** and **Pull requests** read/write permissions and install it on the selected repository. Set the App callback URL to `<HANDOFF_GITHUB_ORIGIN>/api/github/auth`. Fill in the optional GitHub variables from `.env.example` on the server. Use the exact Handoff origin without a trailing slash. The private key may contain literal PEM newlines or escaped `\n` sequences.
 
-Under **More actions → Suggest a fix**, choose **GitHub file** and sign in in the new tab, return to the editor, and check access. Choose a base branch and file path, then fetch the file. The first version supports one configured repository and a single UTF-8 source file up to 24 KB. Approve the redacted cloud payload, review the exact draft PR, and confirm **Open draft PR**. The PR labels the regression test as proposed. If the base moves, fetch it again and regenerate the patch.
+Under **More actions → Suggest a fix**, choose **GitHub file** and sign in in the new tab, return to the editor, and check access. Choose a base branch and file path, then fetch the file. FastAPI supports one configured repository and a single UTF-8 source file up to 24 KB. Approve the redacted cloud payload, review the exact draft PR, and confirm **Open draft PR**. Reviewed targets can include the native test in the exact diff. Other regression suggestions are descriptions only. If the base moves, fetch it again and regenerate the patch.

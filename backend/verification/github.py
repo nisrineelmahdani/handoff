@@ -8,7 +8,8 @@ from http.client import HTTPException
 from pathlib import Path
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from .engine import verify
+from backend.developer import TARGETS
+from .native import verify_pair
 
 SOURCE = "demo/duplicate-webhook/webhook.mjs"
 TEST = "demo/duplicate-webhook/webhook.test.mjs"
@@ -45,7 +46,7 @@ def matches_revision(pr, target):
         pr["state"] == "open" and pr["number"] == target["number"]
         and pr["base"]["repo"]["id"] == target["repository"]
         and (pr["head"]["repo"] or {}).get("id") == target["repository"]
-        and pr["base"]["ref"] == "demo/duplicate-webhook"
+        and pr["base"]["ref"] == "demo/" + TARGETS[target.get("scenario", "webhook")].directory
         and pr["base"]["sha"] == target["base"] and pr["head"]["sha"] == target["head"]
     )
 
@@ -56,8 +57,10 @@ def evaluate(api, target):
     path = f"/pulls/{target['number']}"
     if not matches_revision(api.get(path), target):
         return {"status": "outdated"}
-    result = verify(api.file(SOURCE, target["base"]), api.file(SOURCE, target["head"]),
-                    api.file(TEST, target["head"]))
+    scenario = target.get("scenario", "webhook")
+    contract = TARGETS[scenario]
+    result = verify_pair(scenario, api.file(contract.path, target["base"]),
+                         api.file(contract.path, target["head"]), api.file(contract.test_path, target["head"]))
     return result if matches_revision(api.get(path), target) else {"status": "outdated"}
 
 
@@ -69,6 +72,8 @@ def main():
         "run": env["GITHUB_RUN_ID"], "attempt": env["GITHUB_RUN_ATTEMPT"], "testPath": TEST,
     }
     try:
+        evidence["scenario"] = env.get("SCENARIO") or "webhook"
+        evidence["testPath"] = TARGETS[evidence["scenario"]].test_path
         evidence["number"] = int(env["PR"])
         result = evaluate(GitHub(env["GITHUB_REPOSITORY"], env["GH_TOKEN"]), evidence)
     except (HTTPException, OSError, ValueError, KeyError, TypeError):

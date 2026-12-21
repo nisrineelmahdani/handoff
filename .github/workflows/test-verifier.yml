@@ -6,6 +6,9 @@ on:
       - '.github/workflows/test-verifier.yml'
       - 'scripts/*.mjs'
       - 'backend/**'
+      - 'app/**'
+      - 'package*.json'
+      - 'public/incident-worker.mjs'
 permissions:
   contents: read
 jobs:
@@ -33,3 +36,28 @@ jobs:
           curl -fsSL --retry 2 "$repo/923c8fb05c5dd19e6e45df26f447c411ef5b4171/$path" -o "$DEMO_SOURCES/before/webhook.mjs"
           curl -fsSL --retry 2 "$repo/4a627ede403953649048e08eab9a004394ab3c49/$path" -o "$DEMO_SOURCES/after/webhook.mjs"
           python -m pytest -q -s backend/tests
+      - run: npm ci --ignore-scripts
+      - run: node scripts/stage-python.mjs && node scripts/test-local-python.mjs
+      - run: npm run lint
+      - run: npm run build
+      - name: Verify pinned webhook handlers with the reviewed suite and replay protection
+        env:
+          DEMO_SOURCES: ${{ runner.temp }}/demo
+        run: |
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          from backend.developer import TARGETS
+          from backend.verification.native import verify_pair
+          from backend.verification.replay import replay
+
+          root = Path(os.environ["DEMO_SOURCES"])
+          before, after = [(root / side / "webhook.mjs").read_bytes() for side in ("before", "after")]
+          result = verify_pair("webhook", before, after, TARGETS["webhook"].test)
+          evidence = {"webhook": result, "gate_exit_codes": {k: v["exit"] for k, v in replay().items()}}
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print("### Pinned handlers with the checked-out regression suite", file=summary)
+              print("```json", json.dumps(evidence, indent=2), "```", sep="\n", file=summary)
+          if result["status"] != "verified":
+              raise SystemExit("Webhook regression could not be verified")
+          PY

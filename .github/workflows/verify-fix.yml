@@ -3,6 +3,11 @@ run-name: "Verify PR #${{ inputs.pr }} at ${{ inputs.head }}"
 on:
   workflow_dispatch:
     inputs:
+      scenario:
+        description: Reviewed target
+        type: choice
+        default: webhook
+        options: [webhook, profile, checkout]
       pr:
         description: Pull request number
         required: true
@@ -38,6 +43,7 @@ jobs:
       - name: Compare exact PR revisions
         env:
           GH_TOKEN: ${{ github.token }}
+          SCENARIO: ${{ inputs.scenario }}
           PR: ${{ inputs.pr }}
           BASE: ${{ inputs.base }}
           HEAD_SHA: ${{ inputs.head }}
