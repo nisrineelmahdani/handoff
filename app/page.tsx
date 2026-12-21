@@ -24,11 +24,10 @@ import { firebaseApp } from "../firebase";
 import { SaveDraftButton, SavedDrafts, useOnline } from "./saved-drafts";
 import { ReportDiff, type DiffLine } from "./report-diff";
 import { MarkdownEditor } from "./markdown-editor";
-import { useSections } from "./report-markdown";
+import { useReport } from "./report-markdown";
 import { GitHubDraftPr, type DraftPrCandidate } from "./github-draft-pr";
 import type { GitHubSource } from "./github-types";
 import {
-  appendSuggestedFix,
   fixSections,
   fixSourceHeader,
   validFixPath,
@@ -273,8 +272,8 @@ export default function Home() {
   const matched = fixResult?.contract && contracts?.[fixResult.contract];
   const [inspection, setInspection] = useState("");
   const [fixFeedback, setFixFeedback] = useState("");
-  const sections = useSections(draft);
-  const canSuggestFix = !!sections?.[0]?.present;
+  const report = useReport(draft);
+  const canSuggestFix = !!report?.canSuggest;
   const outgoing = cloudReview
     ? cloudReview.text + (cloudReview.source
       ? fixSourceHeader(cloudReview.source.path) + cloudReview.source.excerpt
@@ -1048,14 +1047,14 @@ export default function Home() {
             {polishError && <p role="alert">{polishError}</p>}
             {draft !== null && (
               <div key={localDraftGeneration} className={draftSource === "Generated on-device" ? "report-reveal" : undefined}>
-                <MarkdownEditor sections={sections} id="issue-draft" label="Issue draft" markdown={draft} onChange={updateDraft}
+                <MarkdownEditor sections={report?.sections} id="issue-draft" label="Issue draft" markdown={draft} onChange={updateDraft}
                   evidenceIndex={active?.evidence} onJumpToEvidence={jumpToEvidence} actions={(
                     <div className="actions editor-actions">
                       <SaveDraftButton primary reviewRequired={draftOutdated} markdown={draft} onSaved={(text) => {
                         if (sourceVersion === inputVersion.current) savedMarkdown.current = { source: sourceVersion, text };
                         refreshSavedDrafts();
                       }} />
-                      <ReportExport markdown={draft} />
+                      <ReportExport report={report} markdown={draft} />
                       <details className="disclosure more-actions" ref={moreActions}>
                         <summary className="button">More actions</summary>
                         <div className="disclosure-options">
@@ -1143,8 +1142,12 @@ export default function Home() {
                       </>
                     )}
                     <div className="actions">
-                      <button type="button" onClick={() => {
-                        updateDraft(appendSuggestedFix(draft, fixResult));
+                      <button type="button" onClick={async () => {
+                        const version = draftVersion.current;
+                        const updated = await localPython<string>("append", {markdown:draft, suggestion:fixResult}).catch(() => null);
+                        if (version !== draftVersion.current) return;
+                        if (!updated) return setFixFeedback("Local editing unavailable. Draft unchanged.");
+                        updateDraft(updated);
                         requestAnimationFrame(() => fixTrigger.current?.focus());
                       }}>Add to report</button>
                       {fixResult.patch && <button type="button" onClick={() => {

@@ -33,13 +33,8 @@ export function MarkdownEditor({
 
   function editSection(section: Section) {
     setSelectedEvidence(undefined);
-    let range = section.range;
-    if (!range) {
-      const updated = `${markdown.trimEnd()}\n\n## ${section.label}\n\n`.trimStart();
-      onChange(updated);
-      range = { start: updated.length, end: updated.length };
-    }
-    const { start, end } = range;
+    if (section.updated) onChange(section.updated);
+    const { start, end } = section.range;
     setPreview(false);
     requestAnimationFrame(() => {
       editor.current?.focus();

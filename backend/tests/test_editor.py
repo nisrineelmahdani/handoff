@@ -36,3 +36,25 @@ def test_diff_applies_only_to_cleaned_candidate():
     result = review("Fixed\nResponse body: invented", "Old")
     assert result["markdown"] == "Fixed"
     assert result["changes"][-1] == dict(kind="added", text="Fixed")
+
+
+def test_snapshot_and_firestore_policy():
+    from backend.incidents.editor import document, draft_index, save_document
+    markdown = "# Café ⚡\r\n## Observed behavior\nBroken"
+    report = document(markdown)
+    assert report["canSuggest"] and report["filename"] == "caf.md"
+    assert report["body"] == "## Observed behavior\nBroken"
+    missing = report["sections"][1]
+    assert missing["range"]["end"] == utf16_length(missing["updated"])
+    assert save_document(markdown, True) is None
+    assert save_document("token=secret", False) is None
+    assert save_document(markdown, False)["title"] == "Café ⚡"
+    records = draft_index([{"id":"1", "markdown":markdown}, {"id":"2", "markdown":None}])
+    assert len(records) == 1 and records[0]["search"] == "café ⚡"
+
+
+def test_append_preserves_origin_and_escapes_model_content():
+    from backend.incidents.editor import append_fix
+    text = append_fix("report", dict(origin="AI-generated proposal", verify="## change",
+                                     change="[link](url)", test="**run**"))
+    assert "AI-generated proposal" in text and "## change" not in text and "[link]" not in text

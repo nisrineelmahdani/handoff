@@ -25,10 +25,3 @@ export const fixSections = [
   ["change", "Suggested change"],
   ["test", "Regression test"],
 ] as const;
-
-export function appendSuggestedFix(markdown: string, suggestion: FixSuggestion) {
-  const section = fixSections.map(([key, title]) =>
-    `### ${title}\n\n${suggestion[key].replace(/[\\`*_{}\[\]<>()#+.!|~&]/g, "\\$&")}`,
-  ).join("\n\n");
-  return `${markdown.trimEnd()}\n\n## Suggested fix · ${suggestion.origin}\n\n${section}\n`;
-}

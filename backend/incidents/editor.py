@@ -114,3 +114,51 @@ def diff(before, after):
 def review(markdown, source, has_notes=False):
     candidate = clean(markdown, source, has_notes)
     return dict(markdown=candidate, changes=diff(source, candidate))
+
+
+def document(markdown):
+    """Project one immutable editor snapshot into checklist and export operations."""
+    heading = re.search(r"^ {0,3}#[ \t]+([^\r\n]+)", markdown, re.M)
+    first = next((line.strip() for line in markdown.splitlines() if line.strip()), "")
+    title = (heading[1].strip() if heading else first) or "Untitled draft"
+    body = markdown if not heading else markdown[:heading.start()] + markdown[heading.end():]
+    slug = re.sub("[^a-z0-9]+", "-", title.lower())[:80].strip("-") or "issue-draft"
+    fields = sections(markdown)
+    for field in fields:
+        if not field["range"]:
+            updated = (markdown.rstrip() + "\n\n## " + field["label"] + "\n\n").lstrip()
+            field["updated"] = updated
+            field["range"] = dict.fromkeys(("start", "end"), utf16_length(updated))
+    return dict(title=title, body=body.strip(), filename=slug + ".md", sections=fields,
+                canSuggest=fields[0]["present"])
+
+
+def save_document(markdown, review_required):
+    from .engine import redact
+    if review_required or not markdown.strip() or redact(markdown) != markdown.replace("\r\n", "\n").replace("\r", "\n"):
+        return None
+    return dict(title=document(markdown)["title"], markdown=markdown)
+
+
+def draft_index(drafts):
+    """Normalize Firestore records without trusting persisted labels or timestamps."""
+    index = []
+    for record in drafts:
+        markdown = record.get("markdown")
+        if not isinstance(markdown, str) or not markdown.strip():
+            continue
+        title = record.get("title")
+        if not isinstance(title, str) or not title.strip():
+            title = document(markdown)["title"]
+        index.append(dict(id=record["id"], title=title, markdown=markdown,
+                          updatedAt=record.get("updatedAt"), search=title.lower()))
+    return index
+
+
+def append_fix(markdown, suggestion):
+    from .reports import _MARKDOWN
+    fields = (("verify", "What to verify"), ("change", "Suggested change"), ("test", "Regression test"))
+    parts = [markdown.rstrip(), "## Suggested fix · " + suggestion["origin"]]
+    for key, heading in fields:
+        parts.extend(["### " + heading, _MARKDOWN.sub(r"\\\g<0>", suggestion[key])])
+    return "\n\n".join(parts) + "\n"

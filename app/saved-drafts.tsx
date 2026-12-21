@@ -18,11 +18,12 @@ import {
 import { firebaseApp } from "../firebase";
 import { MarkdownEditor } from "./markdown-editor";
 import { ReportExport } from "./report-export";
-import { reportTitle, useSections } from "./report-markdown";
+import { useReport } from "./report-markdown";
 
 type SavedDraft = {
   id: string;
   title: string;
+  search: string;
   markdown: string;
   updatedAt: Date | null;
 };
@@ -94,8 +95,8 @@ export function SaveDraftButton({
     saving.current = true;
     setStatus("saving");
     try {
-      const masked = await localPython<string>("redact", {text: markdown}).catch(() => null);
-      if (masked !== markdown) {
+      const record = await localPython<{title:string; markdown:string} | null>("save", {markdown, review_required:reviewRequired});
+      if (!record) {
         setStatus("blocked");
         return;
       }
@@ -111,8 +112,7 @@ export function SaveDraftButton({
         newDraftId.current = reference.id;
       }
       await setDoc(reference, {
-        title: reportTitle(markdown),
-        markdown,
+        ...record,
         updatedAt: serverTimestamp(),
       });
       setSavedMarkdown(markdown);
@@ -159,12 +159,12 @@ export function SavedDrafts({
   const [list, setList] = useState<{ version: number; drafts?: SavedDraft[]; failed: boolean }>();
   const [retry, setRetry] = useState(0);
   const [opened, setOpened] = useState<SavedDraft | null>(null);
-  const sections = useSections(opened?.markdown);
+  const report = useReport(opened?.markdown);
   const [titleFilter, setTitleFilter] = useState("");
   const currentList = list?.drafts;
   const loadFailed = online && list?.version === refreshVersion + retry && list.failed;
   const matchingDrafts = currentList?.filter((draft) =>
-    draft.title.toLocaleLowerCase().includes(titleFilter.trim().toLocaleLowerCase()),
+    draft.search.includes(titleFilter.trim().toLowerCase()),
   );
 
   useEffect(() => {
@@ -180,19 +180,14 @@ export function SavedDrafts({
 
         const snapshot = await getDocs(query(draftsCollection(uid), orderBy("updatedAt", "desc")));
         if (active && isOnline()) {
-          setList({
-            version,
-            failed: false,
-            drafts: snapshot.docs.map((draft) => {
-              const { title, markdown, updatedAt } = draft.data();
-              return {
-                id: draft.id,
-                title,
-                markdown,
-                updatedAt: updatedAt instanceof Timestamp ? updatedAt.toDate() : null,
-              };
-            }),
+          const drafts = snapshot.docs.map(doc => {
+            const {title, markdown, updatedAt} = doc.data();
+            return {id:doc.id, title, markdown, updatedAt:updatedAt instanceof Timestamp ? updatedAt.toMillis() : null};
           });
+          const records = await localPython<(Omit<SavedDraft,"updatedAt"> & {updatedAt:number|null})[]>("drafts", {drafts});
+          if (active && isOnline()) setList({version, failed:false, drafts:records.map(record => ({
+            ...record, updatedAt:record.updatedAt === null ? null : new Date(record.updatedAt),
+          }))});
         }
       } catch {
         if (active && isOnline()) {
@@ -246,11 +241,11 @@ export function SavedDrafts({
         )}
         {opened !== null && (
           <div className="saved-draft-editor">
-            <MarkdownEditor sections={sections} key={opened.id} id="saved-draft-markdown" label="Edit saved draft" markdown={opened.markdown}
+            <MarkdownEditor sections={report?.sections} key={opened.id} id="saved-draft-markdown" label="Edit saved draft" markdown={opened.markdown}
               onChange={(markdown) => setOpened({ ...opened, markdown })} actions={(
                 <div className="actions editor-actions">
                   <SaveDraftButton draftId={opened.id} markdown={opened.markdown} onSaved={onSaved} />
-                  <ReportExport markdown={opened.markdown} />
+                  <ReportExport report={report} markdown={opened.markdown} />
                 </div>
               )} />
           </div>
