@@ -34,7 +34,11 @@ def execute(config, cookie, data):
     access = authorize(config, cookie)
     if data.get("action") in ("inspect", "dispatch", "correction", "approve-final"):
         from .actions import inspect
-        return inspect(access, data)
+        from backend.pipeline.approval import review_panel
+        snapshot = inspect(access, data)
+        if data.get("panel") is True and data["action"] != "correction":
+            return review_panel(snapshot)
+        return snapshot
     return handle(access, data)
 
 

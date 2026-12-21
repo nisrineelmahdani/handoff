@@ -26,14 +26,9 @@ async function requestGitHub<T>(body: object): Promise<T> {
 }
 
 type Inspection = {
-  number: number; base: string; head: string; scenario: string | null;
-  packet?: { report?: string; risk?: string; test?: string; diff?: string; blockers: string[] };
-  approvalProof?: string;
-  decision?: { approvedBy: string; head: string };
-  verification: { status: string; before?: object; after?: object };
-  review?: { status: string; score: number | null; pending: number;
-    findings: { id: number; path: string; body: string; resolved: boolean | null }[] };
-};
+  text?:string; title?:string; body?:string; details?:string; label?:string;
+  request?:{action:"correction"|"dispatch"|"approve-final"};
+}[];
 
 export function GitHubDraftPr({ logs, candidate, source, onSource, busy, onCorrection }: {
   logs: string;
@@ -139,48 +134,27 @@ export function GitHubDraftPr({ logs, candidate, source, onSource, busy, onCorre
               onChange={e => { setNumber(e.target.value); setInspection(undefined); }} />
             <button type="button" disabled={busy || pending || !number} onClick={() => void perform(async () => {
               setInspection(undefined);
-              setInspection(await requestGitHub<Inspection>({action:"inspect", number:Number(number)}));
+              setInspection(await requestGitHub<Inspection>({action:"inspect", panel:true, number:Number(number)}));
             })}>Refresh review and evidence</button>
           </div>
           {inspection && <div className="flow compact">
-            <p>Base <code>{inspection.base}</code><br/>Head <code>{inspection.head}</code></p>
-            <p role="status">Verification · {inspection.verification.status}</p>
-            {inspection.verification.before && <pre className="source-preview">{JSON.stringify({
-              before: inspection.verification.before, after: inspection.verification.after
-            }, null, 2)}</pre>}
-            {inspection.review && <>
-              <p>Greptile · {inspection.review.status} {inspection.review.score !== null && <strong>{inspection.review.score}/5</strong>}
-                {" · "}{inspection.review.pending} unresolved or unconfirmed</p>
-              {inspection.review.findings.map(f => <div key={f.id}>
-                <strong>{f.path} · {f.resolved === null ? "Unknown" : f.resolved ? "Resolved" : "Unresolved"}</strong>
-                <pre className="source-preview">{f.body}</pre>
-                {!f.resolved && <button type="button" disabled={!source || busy || pending}
+            {inspection.map(({text, title, body, details, label, request}, index) => (
+              <div key={index}>
+                {text && <p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{text}</p>}
+                {title && <h4>{title}</h4>}
+                {details ? <details><summary>{details}</summary><pre className="source-preview">{body}</pre></details>
+                  : body && <pre className="source-preview">{body}</pre>}
+                {request && <button type="button" disabled={busy || pending || (request.action === "correction" && !source)}
                   onClick={() => void perform(async () => {
-                    const result = await requestGitHub<{guidance:string}>({action:"correction", number:inspection.number,
-                      head:inspection.head, finding:f.id});
-                    onCorrection(result.guidance);
-                  })}>Review correction request</button>}
-              </div>)}
-            </>}
-            {inspection.packet && <section>
-              <h4>Final human review</h4>
-              <pre className="source-preview">{inspection.packet.report}</pre>
-              {inspection.packet.diff && <details><summary>Code changes</summary><pre className="source-preview">{inspection.packet.diff}</pre></details>}
-              {inspection.packet.test && <details><summary>Preserved regression test</summary><pre className="source-preview">{inspection.packet.test}</pre></details>}
-              <p>{inspection.packet.risk}</p>
-              {inspection.packet.blockers.map(reason => <p key={reason}>{reason}</p>)}
-              {inspection.approvalProof && <button type="button" disabled={busy || pending} onClick={() => void perform(async () => {
-                setInspection(undefined);
-                setInspection(await requestGitHub<Inspection>({action:"approve-final", number:inspection.number,
-                  approve:true, proof:inspection.approvalProof}));
-              })}>Approve reviewed revision locally without merging</button>}
-              {inspection.decision && <p role="status">Approved locally by {inspection.decision.approvedBy} for <code>{inspection.decision.head}</code>. Merge remains manual.</p>}
-            </section>}
-            {inspection.scenario && <button type="button" disabled={busy || pending} onClick={() => void perform(async () => {
-              setInspection(undefined);
-              setInspection(await requestGitHub<Inspection>({action:"dispatch", approve:true, number:inspection.number,
-                base:inspection.base, head:inspection.head}));
-            })}>Approve Verify Fix run for these revisions</button>}
+                    if (request.action === "correction") {
+                      onCorrection((await requestGitHub<{guidance:string}>(request)).guidance);
+                    } else {
+                      setInspection(undefined);
+                      setInspection(await requestGitHub<Inspection>({...request, panel:true}));
+                    }
+                  })}>{label}</button>}
+              </div>
+            ))}
           </div>}
         </details>}
         {pending && <p role="status">Working with GitHub…</p>}

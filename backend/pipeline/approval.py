@@ -75,3 +75,50 @@ def checkpoint(access, snapshot, payload):
     result["decision"] = {"approvedBy": access.user["login"], "head": snapshot["head"],
                           "time": int(time.time()), "merged": False}
     return result
+
+
+def review_panel(snapshot):
+    """Build text and explicit, revision-scoped actions. Never treat dispatch as a pass."""
+    number = snapshot["number"]
+    head, base = snapshot["head"], snapshot["base"]
+    verification = snapshot["verification"]
+    status = verification["status"]
+    rows = [dict(text=f"Base {base}\nHead {head}"), dict(text=f"Verification · {status}")]
+    if "before" in verification:
+        import json
+        rows.append(dict(title="Regression evidence", body=json.dumps(
+            {key: verification.get(key) for key in ("before", "after")}, indent=2)))
+    review = snapshot.get("review")
+    if review:
+        score = review.get("score")
+        label = "" if score is None else f" {score}/5"
+        rows.append(dict(text=f"Greptile · {review['status']}{label} · {review['pending']} unresolved or unconfirmed"))
+        for finding in review["findings"]:
+            state = {None: "Unknown", True: "Resolved", False: "Unresolved"}[finding["resolved"]]
+            row = dict(title=f"{finding['path']} · {state}", body=finding["body"])
+            if finding["resolved"] is not True:
+                row.update(label="Review correction request", request=dict(
+                    action="correction", number=number, head=head, finding=finding["id"]))
+            rows.append(row)
+    else:
+        rows.append(dict(text="Refresh to retrieve review and verification evidence."))
+    packet = snapshot.get("packet")
+    if packet:
+        rows.append(dict(title="Final human review", body=packet.get("report")))
+        for key, title in (("diff", "Code changes"), ("test", "Preserved regression test")):
+            if packet.get(key):
+                rows.append(dict(details=title, body=packet[key]))
+        if packet.get("risk"):
+            rows.append(dict(text=packet["risk"]))
+        rows.extend(dict(text=reason) for reason in packet["blockers"])
+        if snapshot.get("approvalProof") and not packet["blockers"] and status == "verified":
+            rows.append(dict(label="Approve reviewed revision locally without merging",
+                             request=dict(action="approve-final", number=number,
+                                          approve=True, proof=snapshot["approvalProof"])))
+        decision = snapshot.get("decision")
+        if decision:
+            rows.append(dict(text=f"Approved locally by {decision['approvedBy']} for {decision['head']}. Merge remains manual."))
+    if snapshot.get("scenario") and status not in {"requested", "queued", "in_progress", "waiting", "pending"}:
+        rows.append(dict(label="Approve Verify Fix run for these revisions",
+                         request=dict(action="dispatch", approve=True, number=number, base=base, head=head)))
+    return rows
