@@ -61,6 +61,7 @@ try {
   console.log("Provider unavailable, manual masking and general source inspection passed");
 
   await page.goto(origin);
+  await page.setViewportSize({width:390,height:844});
   await page.locator("#logs").fill(readFileSync("demo/null-profile/incident.log", "utf8"));
   await page.locator("#preview-redaction-action").click();
   await click(/Done masking/);
@@ -74,6 +75,13 @@ try {
   await click("Check for a local repair");
   await page.getByText(/PROFILE_REQUIRED/).first().waitFor();
   console.log("Profile report and scoped repair passed without a cloud call");
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth), true);
+  await click("Review fix request");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText("Review Markdown before sending").waitFor();
+  await dialog.getByRole("button", {name:"Cancel"}).click();
+  await dialog.waitFor({state:"hidden"});
+  await page.setViewportSize({width:1280,height:900});
 
   for (const name of ["Duplicate webhook delivery", "Missing Python profile", "Checkout timeout and retry"]) {
     if (name === "Missing Python profile") await click("Verify this exact patch locally");
@@ -94,6 +102,31 @@ try {
     console.log(name, "· local approval and CI replay passed");
   }
   assert.deepEqual(leaks, []);
+  const requests = [];
+  await page.route("**/api/github", async route => {
+    const body = route.request().postDataJSON();
+    requests.push(body.action);
+    const location = {base:"main",path:"demo/null-profile/profile.py",sha:"a".repeat(40),repository:"sample/desk"};
+    const replies = {
+      status:{...location,login:"operator"},
+      fetch:{...location,excerpt:readFileSync("backend/fixtures/profile.py","utf8")},
+      review:{...location,proof:"mock-proof",title:"Proposed correction",description:"Mock report",diff:body.patch},
+    };
+    if (!Object.hasOwn(replies,body.action)) return route.abort();
+    await route.fulfill({json:replies[body.action]});
+  });
+  await page.getByLabel("GitHub file",{exact:true}).check();
+  await click("Check GitHub access");
+  await page.locator("#github-file").fill("demo/null-profile/profile.py");
+  await click("Fetch GitHub file");
+  await page.getByText(/Using .*profile.py/).waitFor();
+  await click("Check for a local repair");
+  await click("Review draft PR");
+  await dialog.getByText("Proposed correction").waitFor();
+  await dialog.getByRole("button",{name:"Cancel"}).click();
+  await dialog.waitFor({state:"hidden"});
+  assert.deepEqual(requests,["status","fetch","review"]);
+  console.log("Mobile layout, disclosure cancellation and mocked GitHub review passed");
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

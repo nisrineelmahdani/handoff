@@ -1,7 +1,6 @@
 """Data-only issue desk view. User input is always text, never HTML or executable code."""
 
 import json
-import re
 
 from .ai import valid_path
 from .engine import utf16_length
@@ -45,7 +44,7 @@ def header(app):
         box(button("Resolution lab", "lab", aria_expanded=bool(app.lab)),
             element("span", "#BuildHybridAI", css="demo-tag"),
             None if app.online else element("span", "Offline", css="offline-label", role="status"),
-            button("Saved drafts", "toggle-saved", aria_expanded=app.saved_open, aria_controls="workspace-saved-drafts"),
+            button("Saved drafts", "library-toggle", aria_expanded=app.library.visible, aria_controls="workspace-saved-drafts"),
             css="header-tools"), css="workspace-header")
 
 
@@ -136,7 +135,7 @@ def editor_actions(app):
             button("Suggest a fix", "show-fix", disabled=locked or not app.can_fix),
             button("Regenerate locally", "generate", disabled=locked), css="disclosure-options"),
         css="disclosure more-actions")
-    return box(element("save", reviewRequired=app.outdated, revision=app.source.revision),
+    return box(save_control(app, True),
                element("export"), more, css="actions editor-actions")
 
 
@@ -193,8 +192,7 @@ def repairs(app):
     with_code = app.context != "logs"
     return element("section", heading("Suggest a fix", "suggested-fix-heading", "h3"),
         element("fieldset", element("legend", "Code context"), *options, css="flow compact fix-context"),
-        box(element("github", logs=app.source.logs, candidate=(app.repair or {}).get("candidate"),
-                    source=app.github, busy=busy or not app.online), hidden=app.context != "github"),
+        repository_controls(app) if app.context == "github" else None,
         paste,
         button("Identify affected functions", "inspect", disabled=busy or not valid) if with_code else None,
         element("pre", app.inspection, css="source-preview") if app.inspection else None,
@@ -268,7 +266,7 @@ def view(app):
                 css="flow compact", aria_label="Local verification") if app.lab else None,
         navigation(app), message(app.error, "alert"),
         page(app.source) if page else draft_view(app),
-        box(element("saved", refreshVersion=app.saved_version), id="workspace-saved-drafts", hidden=not app.saved_open),
+        box(library_view(app) if app.library.visible else None, id="workspace-saved-drafts", hidden=not app.library.visible),
         element("diagnostics") if app.development else None,
         confirmation(app.review, app.online) if app.review else None, css="workspace")
 
@@ -287,5 +285,129 @@ def session():
             app.review = None
             app.error = "Could not process this selection or response. Check the source and try again."
         return json.dumps(dict(tree=view(app), effects=app.effects, draft=app.draft, report=app.report,
-                               revision=app.source.revision, version=app.version, token=(app.pending or {}).get("id")))
+                               selected=app.library.selected, revision=app.source.revision, version=app.version, token=(app.pending or {}).get("id")))
     return dispatch
+
+
+def repository_controls(app):
+    repo = app.repository
+    locked = bool(app.task or not app.online)
+    account = repo.account
+    if not account:
+        main = box(element("a", "Sign in with GitHub (new tab)", css="button", href="/api/github/auth?start=1",
+                           target="_blank", rel="noopener noreferrer"),
+                   button("Check GitHub access", "repo-status", disabled=locked), css="actions")
+    else:
+        matches = []
+        if repo.index:
+            matches = [button(path, "repo-path", path, disabled=locked) for path in repo.index["matches"]]
+            if not matches:
+                matches.append(element("p", "No matching source paths. Enter one manually."))
+        main = box(element("p", "Signed in as ", element("strong", account["login"]), " for ",
+                           element("strong", account["repository"]), "."),
+            box(*field("Base branch", "github-base", "repo-base", repo.base, disabled=locked),
+                button("Match stack frames locally against GitHub paths", "repo-paths",
+                       disabled=locked or not repo.base.strip()), *matches,
+                *field("File path", "github-file", "repo-path", repo.path, placeholder="src/checkout.ts", disabled=locked),
+                *field("GitHub issue URL (optional)", "github-issue", "repo-issue", repo.issue,
+                       type="url", disabled=locked), css="field"),
+            box(button("Fetch GitHub file", "repo-fetch", disabled=locked or not repo.base.strip() or not repo.path.strip()),
+                button("Clear fetched file", "repo-clear", disabled=locked) if app.github else None, css="actions"),
+            css="flow compact")
+    source = app.github
+    notice = None
+    if source:
+        notice = element("p", "Using ", element("code", source["path"]), " from ", element("strong", source["repository"]),
+                         " on ", element("code", source["base"]), " at ", element("code", source["sha"][:8]),
+                         ". Choose Suggest a fix to review it before sending.", role="status")
+    review = None
+    if repo.review:
+        data = repo.review["details"]
+        review = element("dialog", box(heading("Review draft pull request", "github-pr-heading", "h3"),
+                                        css="panel-header"),
+            box(element("p", element("strong", data["repository"]), " · base ", element("code", data["base"])),
+                element("p", "Base commit ", element("code", data["sha"])), element("strong", data["title"]),
+                element("h4", "PR description"), element("pre", data["description"], css="source-preview", tabIndex=0),
+                element("h4", "Exact patch"), element("pre", data["diff"], css="source-preview", tabIndex=0),
+                message(repo.error, "alert"), css="panel-body flow github-pr-content", tabIndex=0),
+            box(button("Cancel", "repo-cancel", autoFocus=True, disabled=bool(app.task)),
+                button("Opening draft PR…" if app.task else "Open draft PR", "repo-open", css="primary", disabled=locked),
+                css="actions review-footer"),
+            css="cloud-review github-pr-dialog", aria_labelledby="github-pr-heading", cancel="repo-cancel")
+    rows = []
+    for index, row in enumerate(repo.panel):
+        body = element("pre", row["body"], css="source-preview") if row.get("body") else None
+        if row.get("details"):
+            body = element("details", element("summary", row["details"]), body)
+        correction = row.get("request", {}).get("action") == "correction"
+        rows.append(box(element("p", row["text"], style=dict(whiteSpace="pre-wrap", overflowWrap="anywhere"))
+                        if row.get("text") else None,
+                        element("h4", row["title"]) if row.get("title") else None, body,
+                        button(row["label"], "repo-decision", index, disabled=locked or (correction and not source))
+                        if row.get("request") else None))
+    checks = element("details", element("summary", "Verify Fix and Greptile review"),
+        box(*field("Pull request number", "pr-number", "repo-number", repo.number, type="number", min=1, disabled=locked),
+            button("Refresh review and evidence", "repo-inspect", disabled=locked or not repo.number), css="field"),
+        box(*rows, css="flow compact"))
+    return box(box(main, notice,
+                   button("Review draft PR", "repo-review", id="review-pr", disabled=locked) if repo.candidate(app) else None,
+                   checks if account else None, message("Working with GitHub…") if app.task == "repository" else None,
+                   message(repo.error, "alert") if not review else None,
+                   element("a", "View draft pull request on GitHub", id="pr-result", href=repo.url, target="_blank",
+                           rel="noopener noreferrer") if repo.url else None, css="flow compact"),
+               review, css="github-draft flow compact")
+
+
+def save_control(app, primary):
+    library = app.library
+    identifier = library.primary_id if primary else library.selected["id"]
+    markdown = app.draft if primary else library.selected["markdown"]
+    saving = identifier in library.pending
+    state, saved = library.status.get(identifier, ("idle", None))
+    notice = None
+    if state == "saved":
+        same = markdown == saved
+        notice = element("p", "Draft saved." if same else "Draft saved. Newer edits are unsaved.",
+                         role="status", css="save-confirmation" if same else "save-pending")
+    elif state == "blocked":
+        notice = message("Check sensitive content and local masking before saving. Nothing was sent.", "alert")
+    elif state == "error" and app.online:
+        notice = message("Could not save the draft. Check your connection and try again. Your edits are still here.", "alert")
+    return box(button("Saving…" if saving else "Save draft", "library-save", "primary" if primary else "selected",
+                      css="primary" if primary else None,
+                      disabled=saving or not app.online or not markdown.strip() or (primary and app.outdated)),
+               notice, css="action-item")
+
+
+def library_view(app):
+    library = app.library
+    matches = library.matches
+    selected = library.selected
+    rows = []
+    for item in matches:
+        active = bool(selected and selected["id"] == item["id"])
+        row = element("button", element("span", item["title"], css="saved-title"),
+                      element("span", "Selected", css="selected-draft") if active else None,
+                      element("timestamp", value=item["updatedAt"]) if item["updatedAt"] else None,
+                      action="library-open", argument=item["id"], type="button", aria_pressed=active)
+        rows.append(element("li", row, key=item["id"]))
+    status = None
+    if not app.online:
+        status = message("Offline. Reconnect to load or save drafts.")
+    elif library.failed:
+        status = box(message("Could not load saved drafts. Check your connection and Firebase setup.", "alert"),
+                     button("Retry", "library-retry"), css="flow compact")
+    elif library.items is None:
+        status = message("Loading saved drafts…")
+    elif not rows:
+        status = message("No drafts match that title." if library.items else "No saved drafts yet.")
+    editor = None
+    if selected:
+        controls = box(save_control(app, False), element("export", saved=True), css="actions editor-actions")
+        editor = box(element("editor", controls, saved=True, key=selected["id"]), css="saved-draft-editor")
+    return element("section",
+        box(heading("Saved drafts", "saved-drafts-heading"),
+            element("input", type="search", aria_label="Filter drafts by title", placeholder="Filter by title",
+                    value=library.query, bind="library-filter"), css="panel-header"),
+        box(status, element("ul", *rows, css="draft-list", tabIndex=0, aria_label="Saved draft list") if rows else None,
+            editor, css="panel-body flow"), css="panel", aria_labelledby="saved-drafts-heading")

@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 from . import ai, desk, editor, engine
 from .analyst import diagnose, render
 from .inspection import inspect_source
+from .repository import Repository
+from .library import Library
 
 EXAMPLES = {
     "Checkout": ("POST /api/checkout → 504\nPOST /api/checkout → 409 ORDER_ALREADY_EXISTS\n"
@@ -113,8 +115,7 @@ class Workspace:
     online: bool = False
     device: bool = False
     development: bool = False
-    saved_open: bool = False
-    saved_version: int = 0
+    library: Library = field(default_factory=Library)
     saved: tuple | None = None
     lab: str = ""
     draft: str | None = None
@@ -126,6 +127,7 @@ class Workspace:
     fix_open: bool = False
     path: str = ""
     excerpt: str = ""
+    repository: Repository = field(default_factory=Repository)
     github: dict | None = None
     inspection: str = ""
     repair: dict | None = None
@@ -186,6 +188,7 @@ class Workspace:
 
     def clear_repair(self):
         self.cancel_task()
+        self.repository.review = None
         self.repair = self.review = self.contracts = None
         self.inspection = self.feedback = ""
         if "contract=" in self.lab:
@@ -205,6 +208,7 @@ class Workspace:
     def replace(self, values, message):
         self.source.replace(values, message)
         self.update(self.draft)
+        self.repository = Repository()
         self.github = None
         self.path = self.excerpt = ""
         self.stage = "logs"
@@ -298,6 +302,9 @@ class Workspace:
         task, state = self.task, self.pending["state"]
         self.cancel_task()
         result = message.get("value")
+        if task == "repository":
+            self.repository.finish(self, state, result)
+            return
         if task == "confirm":
             if result is True:
                 if state["action"] == "generate":
@@ -343,14 +350,12 @@ class Workspace:
             self.online, self.device, self.development = value["online"], value["device"], value["development"]
         elif action == "online":
             self.online = value
-        elif action == "saved":
-            self.saved_version += 1
-            if value and value["revision"] == self.source.revision:
-                self.saved = (value["revision"], value["text"])
-        elif action == "toggle-saved":
-            self.saved_open = not self.saved_open
-            if self.saved_open:
-                self.focus("saved-drafts-heading")
+            if self.online:
+                self.library.refresh(self)
+            else:
+                self.library.loading = 0
+        elif action.startswith("library-"):
+            self.library.handle(self, action[8:], value)
         elif action == "lab":
             self.lab = "" if self.lab else "/pipeline"
         elif action == "reference" and self.source.scenario:
@@ -429,10 +434,12 @@ class Workspace:
             self.fix_event(action, value)
 
     def fix_event(self, action, value):
-        if action == "show-fix":
+        if action.startswith("repo-") and self.context == "github":
+            self.repository.handle(self, action[5:], value)
+        elif action == "show-fix":
             self.fix_open = True
             self.focus("suggested-fix-heading")
-        elif action in ("context", "path", "excerpt", "github"):
+        elif action in ("context", "path", "excerpt"):
             self.clear_repair()
             if action == "context" and value in ("logs", "github", "paste"):
                 self.context = value

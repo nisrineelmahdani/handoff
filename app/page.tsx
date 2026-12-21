@@ -5,8 +5,7 @@ import { createElement, Fragment, useEffect, useLayoutEffect, useRef, useState,
 import Image from "next/image";
 import { infer, testCloudAI, testLocalAI, type Request } from "./model-adapter";
 import { LogFileImport } from "./log-file-import";
-import { SaveDraftButton, SavedDrafts, useOnline } from "./saved-drafts";
-import { GitHubDraftPr } from "./github-draft-pr";
+import { loadDrafts, saveDraft, updatedAtFormat, useOnline } from "./firebase-adapter";
 import { MarkdownEditor } from "./markdown-editor";
 import { ReportExport } from "./report-export";
 import { ReportDiff } from "./report-diff";
@@ -15,8 +14,8 @@ import type { Report } from "./report-markdown";
 import { redactLogs } from "./redaction";
 
 type Node = string | null | {tag:string; props:Record<string,unknown>; children:Node[]};
-type Effect = Request & {token:number; id:string; start?:number; end?:number; message:string; contract:string};
-type Frame = {tree:Node; effects:Effect[]; revision:number; version:number; draft:string; report:Report; token?:number};
+type Effect = Request & {body:object; identifier:string; record:{title:string;markdown:string}; token:number; id:string; start?:number; end?:number; message:string; contract:string};
+type Frame = {selected?:{markdown:string;report:Report}; tree:Node; effects:Effect[]; revision:number; version:number; draft:string; report:Report; token?:number};
 type Send = (action:string, value?:unknown) => void;
 type Field = HTMLTextAreaElement | HTMLInputElement;
 
@@ -48,14 +47,31 @@ function focus(effect:Effect) {
 
 async function execute(effect:Effect, send:Send, current:()=>boolean) {
   const {operation,token,contract} = effect;
-  if (operation === "focus") return focus(effect);
-  if (operation === "top") return window.scrollTo(0,0);
   if (operation === "contracts") {
     const data = await fetch("/pipeline/contracts",{cache:"no-store",referrerPolicy:"no-referrer"})
       .then(r=>r.ok ? r.json() : {}).catch(()=>({}));
     return send("contracts",{contract,data});
   }
+  if (operation === "load") {
+    const items = await loadDrafts().catch(()=>null);
+    return send("library-loaded",{token,items});
+  }
+  if (operation === "save") {
+    const {identifier,record} = effect;
+    const ok = await saveDraft(identifier,record).then(()=>true,()=>false);
+    return send("library-saved",{token,identifier,ok});
+  }
   if (!current()) return;
+  if (operation === "github") {
+    const value = await fetch("/api/github",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify(effect.body)}).then(async response=>{
+      const data = await response.json();
+      return response.ok ? {data} : {status:response.status,error:data.error};
+    }).catch(()=>null);
+    if (current()) send("complete",{token,value});
+    return;
+  }
+  if (!["confirm","device","cloud"].includes(operation)) return;
   const value = operation === "confirm" ? window.confirm(effect.message)
     : await infer(effect,current,value=>send("progress",{token,value})).catch(()=>null);
   if (current()) send("complete",{token,value});
@@ -84,8 +100,8 @@ export default function Home() {
   const [typing,setTyping] = useState<Record<string,{value:string; sequence:number}>>({});
   function send(action:string,value?:unknown) {
     const id = ++sequence.current;
-    worker.current?.postMessage({session:true,action,value,sequence:id});
-    if (["logs","notes","baseline","path","excerpt","edit","context","comparison"].includes(action)) {
+    worker.current?.postMessage({action,value,sequence:id});
+    if (["logs","notes","baseline","path","excerpt","edit","context","comparison","repo-base","repo-path","repo-issue","repo-number","library-filter","library-edit"].includes(action)) {
       setTyping(previous=>({...previous,[action]:{value:String(value),sequence:id}}));
     }
   }
@@ -126,7 +142,7 @@ export default function Home() {
   },[]);
   useEffect(()=>{send("online",online);},[online]);
   useLayoutEffect(()=>{
-    const modal = document.querySelector<HTMLDialogElement>("dialog.cloud-review:not(.github-pr-dialog)");
+    const modal = document.querySelector<HTMLDialogElement>("dialog.cloud-review");
     if (modal && !modal.open) modal.showModal();
     for (const effect of frame?.effects ?? []) {
       if (effect.operation === "focus") focus(effect);
@@ -141,7 +157,7 @@ export default function Home() {
   function draw(node:Node,index=0):ReactNode {
     if (node === null || typeof node === "string") return node;
     const {tag,props,children} = node;
-    const {key=index,bind,action,argument,selection:target,boundary,...attrs} = props;
+    const {key=index,bind,action,argument,selection:target,boundary,cancel,...attrs} = props;
     const id = String(key);
     switch (tag) {
       case "brand": return <Image key={id} src="/icon.svg" alt="" width={38} height={38} unoptimized/>;
@@ -149,22 +165,26 @@ export default function Home() {
       case "file": return <LogFileImport key={id} sourceVersion={revision} onImport={(text,filename)=>send("import",{text,filename})}/>;
       case "comparison": return <RunComparison key={id} {...attrs as ComponentProps<typeof RunComparison>}/>;
       case "changes": return <ReportDiff key={id} {...attrs as ComponentProps<typeof ReportDiff>}/>;
-      case "editor": return <MarkdownEditor key={id} id="issue-draft" label="Issue draft" markdown={markdown}
-        sections={typing.edit ? undefined : snapshot.report.sections}
-        evidenceIndex={attrs.evidenceIndex as ComponentProps<typeof MarkdownEditor>["evidenceIndex"]}
-        onChange={text=>send("edit",text)} onJumpToEvidence={line=>send("jump",line)} actions={draw(children[0])}/>;
-      case "save": return <SaveDraftButton key={id} primary markdown={markdown}
-        reviewRequired={!!attrs.reviewRequired || !!typing.edit}
-        onSaved={text=>send("saved",{text,revision:attrs.revision})}/>;
-      case "export": return <ReportExport key={id} markdown={markdown} report={typing.edit ? undefined : snapshot.report}/>;
-      case "saved": return <SavedDrafts key={id} refreshVersion={Number(attrs.refreshVersion)} onSaved={()=>send("saved")}/>;
-      case "github": return <GitHubDraftPr key={id} {...attrs as ComponentProps<typeof GitHubDraftPr>}
-        onCorrection={text=>send("fix",text)} onSource={source=>send("github",source)}/>;
+      case "timestamp": {
+        const date = new Date(Number(attrs.value));
+        return <time key={id} dateTime={date.toISOString()}>Updated {updatedAtFormat.format(date)}</time>;
+      }
+      case "editor":
+      case "export": {
+        const name = attrs.saved ? "library-edit" : "edit";
+        const text = attrs.saved ? typing[name]?.value ?? snapshot.selected!.markdown : markdown;
+        const report = typing[name] ? undefined : attrs.saved ? snapshot.selected!.report : snapshot.report;
+        if (tag === "export") return <ReportExport key={id} markdown={text} report={report}/>;
+        return <MarkdownEditor key={id} id={attrs.saved ? "saved-draft-markdown" : "issue-draft"}
+          label={attrs.saved ? "Edit saved draft" : "Issue draft"} markdown={text} sections={report?.sections}
+          evidenceIndex={attrs.evidenceIndex as ComponentProps<typeof MarkdownEditor>["evidenceIndex"]}
+          onChange={value=>send(name,value)} onJumpToEvidence={line=>send("jump",line)} actions={draw(children[0])}/>;
+      }
       case "diagnostics": return <details key={id} className="diagnostics"><summary>Development diagnostics</summary>
         <div className="actions"><button onClick={testCloudAI}>Test cloud AI</button>
         <button onClick={testLocalAI}>Test local AI</button></div></details>;
     }
-    if (tag === "dialog") attrs.onCancel=()=>send("dismiss");
+    if (tag === "dialog") attrs.onCancel=(e:React.SyntheticEvent)=>{e.preventDefault();send(String(cancel ?? "dismiss"));};
     if (tag === "details") attrs.onKeyDown=(e:React.KeyboardEvent<HTMLDetailsElement>)=>{
       if (e.key === "Escape") {
         e.currentTarget.open=false;
@@ -185,6 +205,7 @@ export default function Home() {
         if (boundary === undefined) return null;
         attrs.disabled=true;
       }
+      if (action === "library-open") attrs.onFocus=(e:React.FocusEvent<HTMLButtonElement>)=>e.currentTarget.scrollIntoView({block:"nearest"});
       attrs.onClick=(event:MouseEvent<HTMLButtonElement>)=>{
         const menu = event.currentTarget.closest<HTMLDetailsElement>("details.disclosure");
         if (menu) menu.open=false;
