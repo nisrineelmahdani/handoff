@@ -111,7 +111,9 @@ def inspect(access, payload):
     if type(number) is not int or number <= 0:
         raise Problem("Enter a valid PR number.")
     dispatch = payload["action"] == "dispatch"
-    permissions = dict(contents="read", pull_requests="read", actions="write" if dispatch else "read")
+    permissions = dict(contents="read", pull_requests="read")
+    if dispatch:
+        permissions["actions"] = "write"
     api = access.client(permissions)
     pull = api(f"/pulls/{number}")
     base, head = pull["base"]["sha"], pull["head"]["sha"]
@@ -132,7 +134,8 @@ def inspect(access, payload):
     verification = {"status": "unsupported"}
     if scenario:
         try:
-            verification = latest(api, default, target)
+            reader = access.client(dict(permissions, actions="read"))
+            verification = latest(reader, default, target)
         except (Problem, httpx.HTTPError, ValueError, KeyError, TypeError):
             verification = {"status": "inconclusive"}
     snapshot = dict(target, review=review, verification=verification)

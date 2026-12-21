@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -20,11 +21,26 @@ def settings(file):
     if not file.exists():
         return {}
     result = {}
-    for line in file.read_text().splitlines():
+    lines = iter(file.read_text().splitlines())
+    for line in lines:
         key, _, value = line.partition("=")
         if key.strip() not in GITHUB_KEYS:
             continue
         value = value.strip()
+        if key.strip() == "GITHUB_APP_PRIVATE_KEY":
+            header = re.fullmatch(r"""(["']?)(-----BEGIN (?:RSA )?PRIVATE KEY-----)""", value)
+            if header:
+                footer = header[2].replace("BEGIN", "END") + header[1]
+                parts = [value]
+                for part in lines:
+                    parts.append(part.strip())
+                    if parts[-1] == footer:
+                        break
+                    if not re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", parts[-1]):
+                        raise ValueError("Invalid multiline GitHub App private key")
+                else:
+                    raise ValueError("Incomplete multiline GitHub App private key")
+                value = "\n".join(parts)
         if len(value) >= 2 and value[0] in ("'", '"') and value[0] == value[-1]:
             value = value[1:-1]
         result[key.strip()] = value

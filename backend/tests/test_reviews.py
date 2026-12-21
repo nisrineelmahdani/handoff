@@ -104,6 +104,19 @@ def test_dispatch_and_refresh(monkeypatch):
     assert result["review"]["score"] == 3 and result["verification"]["status"] == "verified"
     assert len(writes) == 1
 
+    def limited(permissions):
+        if "actions" in permissions:
+            raise Problem("Actions unavailable", 422)
+        return api
+
+    access.client = limited
+    partial = actions.inspect(access, dict(number=3, action="inspect"))
+    assert partial["review"]["score"] == 3
+    assert partial["verification"]["status"] == "inconclusive"
+    with pytest.raises(Problem, match="Actions unavailable"):
+        actions.inspect(access, request | dict(approve=True))
+    assert len(writes) == 1
+
 
 def test_final_approval_invalidates_on_changed_evidence(monkeypatch):
     from backend.pipeline import approval
