@@ -56,6 +56,8 @@ try {
   await click("Check for a local repair");
   await page.getByText(/No supported local repair/).waitFor();
   assert.deepEqual(leaks, []);
+  await click("Propose with on-device AI");
+  await page.getByText(/On-device proposal unavailable/).waitFor();
   console.log("Provider unavailable, manual masking and general source inspection passed");
 
   await page.goto(origin);

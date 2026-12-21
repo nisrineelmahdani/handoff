@@ -67,3 +67,20 @@ def test_path_index_uses_read_only_access_and_pins_revision():
     assert handle(access, dict(action="paths", base="main"))["paths"] == ["lib.py"]
     with pytest.raises(Problem, match="stale"):
         handle(access, dict(action="fetch", base="main", path="lib.py", revision="c"*40))
+
+
+def test_offline_model_request_is_grounded_and_bounded():
+    from backend.incidents.ai import device_plan, device_result
+    request = device_plan(TRACE + "\nprivate-marker", "services/stats.py", SOURCE, "token=secret-value")
+    data = json.loads(request["payload"])
+    assert "private-marker" not in str(data) and "secret-value" not in str(data)
+    assert data["possibleFunctions"] == [dict(name="divide", start=2, end=3)]
+    result = device_result(json.dumps(dict(verify="Inspect input", change="Guard count",
+                                          test="Zero must return None",
+                                          replacement=SOURCE.replace("10 / count", "10 / count if count else None"))),
+                           request["source"])
+    assert result["origin"] == "On-device AI proposal" and result["patch"]
+    with pytest.raises(ValueError):
+        device_plan("healthy", "lib.py", SOURCE, "ok")
+    with pytest.raises(ValueError):
+        device_plan(TRACE, "../lib.py", SOURCE, "hello")

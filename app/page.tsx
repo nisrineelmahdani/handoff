@@ -127,6 +127,15 @@ function getOnDeviceAI() {
   return getAI(app, { backend: new GoogleAIBackend() });
 }
 
+function deviceModel(instructions: string) {
+  return getGenerativeModel(getOnDeviceAI(), {
+    mode: InferenceMode.ONLY_ON_DEVICE,
+    onDeviceParams: {createOptions: {
+      initialPrompts: [{role:"system", content:[{type:"text", value:instructions}]}],
+    }},
+  });
+}
+
 async function testCloudAI() {
   try {
     const model = await getCloudModel();
@@ -490,18 +499,31 @@ export default function Home() {
     if (request === repairRequest.current) setInspection(result);
   }
 
-  async function suggestLocally() {
+  async function suggestLocally(useModel = false) {
     const source = fixContext === "github" ? githubSource : { path: fixPath.trim(), excerpt: fixExcerpt };
     if (!draft || !source || !sourceReviewed || draftOutdated || isPolishing) return;
     const version = draftVersion.current;
     const request = ++repairRequest.current;
-    setFixFeedback("Checking local evidence and source…");
+    setFixFeedback(useModel ? "Preparing on-device proposal…" : "Checking local evidence and source…");
     setFixResult(null);
     setPrCandidate(null);
     try {
-      const suggestion = await localPython<FixSuggestion>("repair", {
-        logs: previewLogs ?? "", path: source.path, source: source.excerpt,
-      });
+      const input = {logs:previewLogs ?? "", path:source.path, source:source.excerpt};
+      let suggestion: FixSuggestion;
+      if (useModel) {
+        if (!("LanguageModel" in globalThis)) throw Error();
+        const plan = await localPython<{instructions:string; payload:string; source:FixSource}>(
+          "device-plan", {...input, report:draft});
+        if (version !== draftVersion.current || request !== repairRequest.current) return;
+        const model = deviceModel(plan.instructions);
+        await model.initializeDeviceModel(() => {});
+        if (version !== draftVersion.current || request !== repairRequest.current) return;
+        const {response} = await model.generateContent(plan.payload);
+        if (response.inferenceSource !== InferenceSource.ON_DEVICE) throw Error();
+        suggestion = await localPython<FixSuggestion>("device-result", {text:response.text(), source:plan.source});
+      } else {
+        suggestion = await localPython<FixSuggestion>("repair", input);
+      }
       if (version !== draftVersion.current || request !== repairRequest.current) return;
       setFixResult(suggestion);
       if (fixContext === "github" && githubSource && suggestion.patch) {
@@ -510,7 +532,7 @@ export default function Home() {
       }
       setFixFeedback("");
     } catch {
-      if (version === draftVersion.current && request === repairRequest.current) setFixFeedback("No supported local repair. Review the code context or request model guidance.");
+      if (version === draftVersion.current && request === repairRequest.current) setFixFeedback(useModel ? "On-device proposal unavailable. Check the source, evidence and model availability. No cloud request was made." : "No supported local repair. Review the code context or request model guidance.");
     }
   }
 
@@ -725,20 +747,7 @@ export default function Home() {
         return;
       }
       setLocalStage("preparing");
-      const model = getGenerativeModel(getOnDeviceAI(), {
-        mode: InferenceMode.ONLY_ON_DEVICE,
-        onDeviceParams: {
-          createOptions: {
-            initialPrompts: [
-              {
-                role: "system",
-                content: [{ type: "text", value: plan.instructions }],
-              },
-            ],
-          },
-        },
-      });
-
+      const model = deviceModel(plan.instructions);
       await model.initializeDeviceModel((progress) => {
         if (isCurrent()) setDownloadProgress(progress);
       });
@@ -1103,7 +1112,10 @@ export default function Home() {
                   (fixContext === "github" ? !githubSource : !fixExcerpt)} onClick={inspectSource}>Identify affected functions</button>}
                 {inspection && <pre className="source-preview">{inspection}</pre>}
                 {fixContext !== "logs" && <button type="button" disabled={isGenerating || isPolishing}
-                  onClick={suggestLocally}>Check for a local repair</button>}
+                  onClick={() => suggestLocally()}>Check for a local repair</button>}
+                {fixContext !== "logs" && <button type="button" disabled={isGenerating || isPolishing ||
+                  (fixContext === "github" ? !githubSource : !fixExcerpt.trim() || !fixPath.trim())}
+                  onClick={() => suggestLocally(true)}>Propose with on-device AI</button>}
                 {fixFeedback && !fixResult && <p role="status">{fixFeedback}</p>}
                 <button type="button" ref={fixTrigger} aria-haspopup="dialog"
                   disabled={!online || isGenerating || isPolishing ||

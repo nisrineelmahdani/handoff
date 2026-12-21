@@ -181,3 +181,28 @@ def local_repair(logs, path, source):
                 "checkout": "Expect status 200 on retry, one order and distinct keys unaffected.",
                 "webhook": "Expect one record per event ID, with distinct events preserved."}[scenario],
             "patch": patch, "contract": contract_id(patch)}
+
+
+def device_plan(logs, path, source, report):
+    """Prepare a bounded local request without including full logs or a baseline."""
+    from .inspection import locate
+    if not valid_path(path) or not source.strip() or len(source) > 24000 or len(report) > 40000:
+        raise ValueError("Choose a repository path and bounded source excerpt")
+    analysis = diagnose(logs)
+    if not analysis["signalCount"]:
+        raise ValueError("No evidence of failure")
+    excerpt = redact(source).replace("\r\n", "\n")
+    locations = locate(path, excerpt, analysis)
+    data = {
+        "report": redact(report),
+        "classification": analysis["category"],
+        "possibleFunctions": [{k: item[k] for k in ("name", "start", "end")} for item in locations],
+        "source": {"path": path, "excerpt": excerpt},
+    }
+    return dict(instructions=prompts.FIX, source=data["source"], payload=json.dumps(data))
+
+
+def device_result(text, source):
+    result = suggestion(text, source)
+    result["origin"] = "On-device AI proposal"
+    return result
