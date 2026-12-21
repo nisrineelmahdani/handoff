@@ -9,7 +9,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from backend.developer import TARGETS
-from . import engine
+from . import container, engine
 
 # Only explicitly reviewed handlers and suites may enter a native runtime.
 PINNED = {
@@ -86,6 +86,34 @@ def interpret(scenario, events, code):
     return {"controls": controls, "reproduced": reproduced, "pass": passed, "observed": observed}
 
 
+def _isolated(scenario, source, test, timeout, image):
+    target = TARGETS[scenario]
+    with tempfile.TemporaryDirectory(prefix="handoff-isolated-") as directory:
+        root = Path(directory).resolve()
+        (root / target.filename).write_bytes(source)
+        (root / target.suite).write_bytes(test)
+        if scenario == "profile":
+            command = ["python3", "-I", "-S", "-B", "-c", PYTHON_RUNNER]
+        else:
+            reporter = engine.REPORTER.read_bytes()
+            if digest(reporter) != "13b502ea01ae4a641f0e9bb2e238e07e9eca61f831c47dc6f6b81edb81a30314":
+                return None
+            (root / "report.mjs").write_bytes(reporter)
+            command = ["node", "--permission", "--allow-fs-read=/suite", "--test",
+                       "--test-isolation=none", "--test-reporter=/suite/report.mjs", target.suite]
+        # Anonymous container uid can traverse the bind root, but cannot modify it.
+        for file in root.iterdir():
+            file.chmod(0o444)
+        root.chmod(0o711)
+        child = container.run(root, image, command, timeout)
+        if child.returncode not in (0, 1) or child.stderr or len(child.stdout) > 65536:
+            return None
+        events = [json.loads(line) for line in child.stdout.splitlines()]
+        if scenario == "webhook":
+            return engine._interpret(events, child.returncode)
+        return interpret(scenario, events, child.returncode)
+
+
 def _run(scenario, source, test, timeout):
     if scenario == "webhook":
         return engine._run(source, test, timeout)
@@ -118,12 +146,19 @@ def verify_pair(scenario, original, candidate, test, timeout=5):
     if not eligible(scenario, original, candidate, test):
         return dict(result, reason="Unsupported source or regression contract")
     try:
-        before = _run(scenario, original, test, timeout)
-        after = _run(scenario, candidate, test, timeout)
+        image = container.select(scenario)
+        result["executor"] = "docker" if image else "native"
+        if image:
+            result["image"] = image
+            before = _isolated(scenario, original, test, timeout, image)
+            after = _isolated(scenario, candidate, test, timeout, image)
+        else:
+            before = _run(scenario, original, test, timeout)
+            after = _run(scenario, candidate, test, timeout)
     except subprocess.TimeoutExpired:
         return dict(result, reason="Native test exceeded the time limit")
     except (OSError, ValueError, TypeError, KeyError):
-        return dict(result, reason="Native test could not be evaluated")
+        return dict(result, reason="Check the local runtime and approved QA image configuration")
     result.update(before=before, after=after)
     if not before or not after or not before["controls"] or not after["controls"]:
         return dict(result, reason="Missing or invalid control evidence")

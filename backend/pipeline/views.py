@@ -85,6 +85,7 @@ def display(run):
     if run.verification:
         qa = run.verification
         panels.append(f"""<section><h2>Native verification · {escape(qa['status'])}</h2>
+<p>Executor · {escape(qa.get("executor", "unavailable"))} {escape(qa.get("reason", ""))}</p>
 <div class="grid"><div>Before<pre>{results(qa.get('before'))}</pre></div>
 <div>After<pre>{results(qa.get('after'))}</pre></div></div>
 Candidate SHA-256 <code>{escape(qa['candidateSha256'])}</code></section>""")

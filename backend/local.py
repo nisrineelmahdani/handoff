@@ -41,7 +41,9 @@ def commands(production):
     web["NEXT_TELEMETRY_DISABLED"] = "1"
     yield [sys.executable, "-m", "uvicorn", "backend.main:app", "--host", "127.0.0.1",
            "--port", "8100", "--no-access-log"], api
-    yield [sys.executable, "-m", "backend.pipeline.worker"], shared
+    qa = {key: os.environ[key] for key in ("HANDOFF_QA", "HANDOFF_NODE_IMAGE", "HANDOFF_PYTHON_IMAGE")
+          if key in os.environ}
+    yield [sys.executable, "-m", "backend.pipeline.worker"], shared | qa
     yield [str(ROOT / "node_modules/.bin/next"), "start" if production else "dev",
            "-H", "127.0.0.1", "-p", "3000"], web
 
