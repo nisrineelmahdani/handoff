@@ -139,3 +139,15 @@ def test_review_resolution_unknown_blocks_handoff():
                     review=dict(head=HEAD, status="reviewed", findings=[dict(resolved=None)]))
     packet = material(None, {}, snapshot)
     assert len(packet["blockers"]) == 3
+
+
+@pytest.mark.parametrize("fork,branch", [(True, "demo/checkout-504-409"), (False, "main")])
+def test_unsupported_repository_or_branch_never_dispatches(fork, branch):
+    repo = dict(id=123, full_name="o/r", default_branch="main")
+    def api(path, body=None):
+        assert path == "/pulls/3" and body is None
+        return dict(state="open", number=3, head=dict(sha=HEAD, repo=dict(id=999) if fork else repo),
+                    base=dict(sha=BASE, ref=branch, repo=repo))
+    access = SimpleNamespace(client=lambda permissions: api, repository=repo)
+    with pytest.raises(Problem):
+        actions.inspect(access, dict(TARGET, action="dispatch", approve=True))

@@ -9,7 +9,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.developer import ROOT, TARGETS
-from backend.incidents.ai import contract_id
+from backend.incidents.ai import contract_id, excerpt_patch
 
 
 class Stage(StrEnum):
@@ -81,11 +81,18 @@ class Pipeline(BaseModel):
         if not self.proposal or not self.verification:
             return False
         target = TARGETS[self.scenario]
-        original = sha256(target.original).hexdigest()
+        original_bytes = target.original
+        original = sha256(original_bytes).hexdigest()
         test = sha256(target.test).hexdigest()
         candidate = sha256(self.proposal["content"].encode()).hexdigest()
         evidence = (ROOT / target.path).with_name("incident.log").read_bytes()
-        return (self.incident_digest == sha256(evidence).hexdigest() and
+        before, after = self.verification["before"], self.verification["after"]
+        return (before["controls"] is True and after["controls"] is True
+                and before["reproduced"] is True and before["pass"] is False
+                and after["pass"] is True and after["reproduced"] is False
+                and self.proposal["test"].encode() == target.test
+                and self.proposal["patch"] == excerpt_patch(target.path, original_bytes.decode(), self.proposal["content"])
+                and self.incident_digest == sha256(evidence).hexdigest() and
                 (ROOT / target.path).read_bytes() == self.proposal["content"].encode() and
                 (not self.contract or contract_id(self.proposal["patch"]) == self.contract) and
                 self.verification.get("status") == "verified" and

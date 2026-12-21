@@ -64,6 +64,9 @@ def advance(run):
             run.checkpoint(Stage.FAILED, "Regression evidence did not establish a fix.")
             return
         run.review_digest = run.fingerprint()
+        if not run.current():
+            run.invalidate()
+            return
         run.checkpoint(Stage.VERIFIED, "The same test failed before and passed after with passing controls.")
     elif run.stage in (Stage.APPROVED, Stage.PROTECT):
         if not run.current() or run.approval != run.review_digest:

@@ -98,3 +98,24 @@ def test_template_escapes_report_and_handles_failed_run(db):
     html = display(item).body.decode()
     assert "<script>" not in html and "&lt;script&gt;" in html
     assert "inconclusive" in html and "Retry from incident" in html
+
+
+@pytest.mark.parametrize("change", ["wrong-patch", "no-controls", "no-reproduction"])
+def test_inconsistent_verified_result_cannot_reach_approval(db, monkeypatch, change):
+    run = Store(db).create("profile")
+    assert worker.tick(Store(db)) and worker.tick(Store(db))
+    if change == "wrong-patch":
+        prepared = Store(db).read(run.id)
+        prepared.proposal["patch"] += "unexpected"
+        Store(db).save(prepared)
+    else:
+        verify = worker.verify_pair
+        def incorrect(*args):
+            result = verify(*args)
+            result["before"]["controls" if change == "no-controls" else "reproduced"] = False
+            return result
+        monkeypatch.setattr(worker, "verify_pair", incorrect)
+    stopped = finish_work(db, run.id)
+    assert stopped.stage == Stage.OUTDATED and not stopped.approval
+    with pytest.raises(ValueError):
+        stopped.act("approve-draft")
