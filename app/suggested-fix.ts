@@ -7,6 +7,7 @@ export type FixSuggestion = {
   needed?: string;
   patch?: string;
   contract?: string;
+  candidate?: import("./github-draft-pr").DraftPrCandidate;
 };
 
 export function validFixPath(path: string) {
@@ -14,10 +15,6 @@ export function validFixPath(path: string) {
     /^[\w@.+()/ -]+$/.test(path) &&
     path.split("/").every((part) => part.trim() && part !== "." && part !== "..")
   );
-}
-
-export function fixSourceHeader(path: string) {
-  return `\n\n${path ? `Source file: ${path}\n` : ""}Source excerpt:\n`;
 }
 
 export const fixSections = [

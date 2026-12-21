@@ -25,11 +25,10 @@ import { SaveDraftButton, SavedDrafts, useOnline } from "./saved-drafts";
 import { ReportDiff, type DiffLine } from "./report-diff";
 import { MarkdownEditor } from "./markdown-editor";
 import { useReport } from "./report-markdown";
-import { GitHubDraftPr, type DraftPrCandidate } from "./github-draft-pr";
+import { GitHubDraftPr } from "./github-draft-pr";
 import type { GitHubSource } from "./github-types";
 import {
   fixSections,
-  fixSourceHeader,
   validFixPath,
   type FixSource,
   type FixSuggestion,
@@ -62,7 +61,6 @@ const csvLogs = `POST /api/imports/csv → 422
 CSV import failed at row 17: INVALID_DATE (Expected YYYY-MM-DD)
 Email: demo.import@example.test`;
 
-const manualMask = "[MANUALLY_REDACTED]";
 const redactionTokens = /(\[(?:MANUALLY_REDACTED|INTERNAL_HOST|REDACTED_(?:TOKEN|KEY|EMAIL|IP))\])/g;
 
 type SourcePreview = {
@@ -247,15 +245,14 @@ export default function Home() {
   const [downloadProgress, setDownloadProgress] = useState<number>();
   const isGenerating = localStage !== null;
   const [draftError, setDraftError] = useState<string | null>(null);
-  const [cloudReview, setCloudReview] = useState<{
-    kind: "polish" | "fix"; text: string; version: number; source?: FixSource; github?: GitHubSource;
-  } | null>(null);
+  type Review = {kind:"polish"|"fix"; text:string; version:number; source?:FixSource;
+    github?:GitHubSource; payload:string; history:string[]};
+  const [cloudReview, setCloudReview] = useState<Review | null>(null);
+  const [editingMask, setEditingMask] = useState(false);
   const [githubSource, setGithubSource] = useState<GitHubSource | null>(null);
-  const [prCandidate, setPrCandidate] = useState<DraftPrCandidate | null>(null);
   const [fixPath, setFixPath] = useState("");
   const [fixExcerpt, setFixExcerpt] = useState("");
   const [fixSelection, setFixSelection] = useState(false);
-  const [fixMaskHistory, setFixMaskHistory] = useState<string[]>([]);
   const [fixResult, setFixResult] = useState<FixSuggestion | null>(null);
   const repairRequest = useRef(0);
   const [contracts, setContracts] = useState<Record<string,string>>();
@@ -274,11 +271,7 @@ export default function Home() {
   const [fixFeedback, setFixFeedback] = useState("");
   const report = useReport(draft);
   const canSuggestFix = !!report?.canSuggest;
-  const outgoing = cloudReview
-    ? cloudReview.text + (cloudReview.source
-      ? fixSourceHeader(cloudReview.source.path) + cloudReview.source.excerpt
-      : "")
-    : "";
+  const outgoing = cloudReview?.payload ?? "";
   const [candidate, setCandidate] = useState<{ approved: string; markdown: string; changes: DiffLine[]; version: number } | null>(null);
   const [draftSource, setDraftSource] = useState<"Local evidence report" | "Generated on-device" | "Written manually" | "Polished in cloud">("Generated on-device");
   const reviewDialog = useRef<HTMLDialogElement>(null);
@@ -310,7 +303,6 @@ export default function Home() {
     setCloudReview(null);
     setCandidate(null);
     setFixResult(null);
-    setPrCandidate(null);
     setFixFeedback("");
     setPolishError(null);
   }
@@ -354,6 +346,7 @@ export default function Home() {
 
   function goTo(next: Stage, focusId?: string) {
     if (next !== "draft") {
+      repairRequest.current++;
       clearLocalGeneration();
       reviewDialog.current?.close();
       setCloudReview(null);
@@ -485,7 +478,6 @@ export default function Home() {
     setInspection("");
     repairRequest.current++; setFixContext(context);
     setFixResult(null);
-    setPrCandidate(null);
     setFixFeedback("");
   }
 
@@ -505,9 +497,9 @@ export default function Home() {
     const request = ++repairRequest.current;
     setFixFeedback(useModel ? "Preparing on-device proposal…" : "Checking local evidence and source…");
     setFixResult(null);
-    setPrCandidate(null);
     try {
       const input = {logs:previewLogs ?? "", path:source.path, source:source.excerpt};
+      const context = {report:draft, github:fixContext === "github" ? githubSource : null};
       let suggestion: FixSuggestion;
       if (useModel) {
         if (!("LanguageModel" in globalThis)) throw Error();
@@ -519,40 +511,30 @@ export default function Home() {
         if (version !== draftVersion.current || request !== repairRequest.current) return;
         const {response} = await model.generateContent(plan.payload);
         if (response.inferenceSource !== InferenceSource.ON_DEVICE) throw Error();
-        suggestion = await localPython<FixSuggestion>("device-result", {text:response.text(), source:plan.source});
+        suggestion = await localPython<FixSuggestion>("proposal", {...context, provider:"device", text:response.text(), source:plan.source});
       } else {
-        suggestion = await localPython<FixSuggestion>("repair", input);
+        suggestion = await localPython<FixSuggestion>("proposal", {...context, provider:"deterministic", logs:input.logs, source});
       }
       if (version !== draftVersion.current || request !== repairRequest.current) return;
       setFixResult(suggestion);
-      if (fixContext === "github" && githubSource && suggestion.patch) {
-        setPrCandidate({repository: githubSource.repository, base: githubSource.base, sha: githubSource.sha,
-          path: githubSource.path, report: redactLogs(draft), test: suggestion.test, patch: suggestion.patch});
-      }
       setFixFeedback("");
     } catch {
       if (version === draftVersion.current && request === repairRequest.current) setFixFeedback(useModel ? "On-device proposal unavailable. Check the source, evidence and model availability. No cloud request was made." : "No supported local repair. Review the code context or request model guidance.");
     }
   }
 
-  function openCloudReview(kind: "polish" | "fix", guidance = "") {
+  async function openCloudReview(kind: "polish" | "fix", guidance = "") {
     if (stage !== "draft" || !sourceReviewed || draftOutdated ||
         !online || !draft?.trim() || isGenerating || polishInProgress.current) return;
-    const github = kind === "fix" && fixContext === "github" ? githubSource ?? undefined : undefined;
-    const path = github?.path ?? (fixContext === "paste" ? fixPath.trim() : "");
-    if (kind === "fix" && (!canSuggestFix || !validFixPath(path) || (fixContext === "github" && !github))) return;
-
-    const excerpt = github?.excerpt ?? (fixContext === "paste" ? fixExcerpt : "");
-    const source = kind === "fix" && excerpt.trim()
-      ? { path, excerpt: redactLogs(excerpt).replace(/\r\n?/g, "\n") }
-      : undefined;
+    const request = ++repairRequest.current;
+    const version = draftVersion.current;
+    const review = await localPython<Review>("prepare", {kind, draft, version, context:fixContext,
+      path:fixPath, excerpt:fixExcerpt, github:githubSource, guidance}).catch(() => null);
+    if (request !== repairRequest.current || version !== draftVersion.current) return;
+    if (!review) return setPolishError("Check the selected source and local privacy runtime.");
     reviewTrigger.current = kind === "fix" ? fixTrigger.current : cloudTrigger.current;
     setFixSelection(false);
-    setFixMaskHistory([]);
-    setCloudReview({
-      kind, text: redactLogs(draft + (guidance ? "\n\n" + guidance : "")).replace(/\r\n?/g, "\n"),
-      version: draftVersion.current, source, github,
-    });
+    setCloudReview(review);
     reviewDialog.current?.showModal();
   }
 
@@ -562,32 +544,23 @@ export default function Home() {
     setFixSelection(selectionStart >= outgoing.length - excerptLength && selectionEnd > selectionStart);
   }
 
-  function maskFixExcerpt(all: boolean) {
+  async function maskFixExcerpt(all = false, undo = false) {
     const field = fixReviewField.current;
-    const source = cloudReview?.source;
-    if (!field || !source) return;
-    const offset = outgoing.length - source.excerpt.length;
-    const start = field.selectionStart - offset;
-    const end = field.selectionEnd - offset;
-    if (start < 0 || start === end) return;
-    const excerpt = all
-      ? source.excerpt.replaceAll(source.excerpt.slice(start, end), () => manualMask)
-      : source.excerpt.slice(0, start) + manualMask + source.excerpt.slice(end);
-    setFixMaskHistory([...fixMaskHistory, source.excerpt]);
-    setCloudReview({ ...cloudReview, source: { ...source, excerpt } });
+    if (!field || !cloudReview || editingMask) return;
+    setEditingMask(true);
+    const result = await localPython<Review>("edit-review", {review:cloudReview, start:field.selectionStart,
+      end:field.selectionEnd, all_matches:all, undo}).catch(() => null);
+    setEditingMask(false);
+    if (!reviewDialog.current?.open) return;
+    if (!result) {
+      reviewDialog.current.close();
+      setCloudReview(null);
+      return setPolishError("Masking failed. Review the request again.");
+    }
+    setCloudReview(current => current === cloudReview ? result : current);
     setFixSelection(false);
     field.focus();
-    field.setSelectionRange(offset + start, offset + start);
-  }
-
-  function undoFixMask() {
-    const excerpt = fixMaskHistory.at(-1);
-    if (!cloudReview?.source || excerpt === undefined) return;
-    setCloudReview({ ...cloudReview, source: { ...cloudReview.source, excerpt } });
-    setFixMaskHistory(fixMaskHistory.slice(0, -1));
-    setFixSelection(false);
-    fixReviewField.current?.focus();
-    fixReviewField.current?.setSelectionRange(0, 0);
+    field.setSelectionRange(0, 0);
   }
 
   async function copyFixPatch(patch: string) {
@@ -618,7 +591,6 @@ export default function Home() {
     setCloudReview(null);
     repairRequest.current++; setCloudTask(kind);
     setFixResult(null);
-    setPrCandidate(null);
     setFixFeedback("");
     setPolishError(null);
 
@@ -648,15 +620,9 @@ export default function Home() {
       if (kind === "fix") {
         try {
           const textResult = result.response.text();
-          const suggestion = await localPython<FixSuggestion>("suggestion", { text: textResult, source });
+          const suggestion = await localPython<FixSuggestion>("proposal", {provider:"cloud", report:text, text:textResult, source, github});
           if (version !== draftVersion.current) return;
           setFixResult(suggestion);
-          if (github && suggestion.patch) {
-            setPrCandidate({
-              repository: github.repository, base: github.base, sha: github.sha, path: github.path,
-              report: text, test: suggestion.test, patch: suggestion.patch,
-            });
-          }
           requestAnimationFrame(() => fixHeading.current?.focus());
         } catch {
           setPolishError("Gemini returned incomplete fix guidance. Your draft is unchanged. Try again.");
@@ -1082,7 +1048,7 @@ export default function Home() {
                   <label><input type="radio" name="fix-context" checked={fixContext === "github"} disabled={isPolishing} onChange={() => chooseFixContext("github")} /> GitHub file</label>
                 </fieldset>
                 <div hidden={fixContext !== "github"}>
-                  <GitHubDraftPr logs={previewLogs ?? ""} candidate={prCandidate} source={githubSource} busy={!online || isPolishing || isGenerating}
+                  <GitHubDraftPr logs={previewLogs ?? ""} candidate={fixResult?.candidate ?? null} source={githubSource} busy={!online || isPolishing || isGenerating}
                     onCorrection={guidance => openCloudReview("fix", guidance)}
                     onSource={(source) => {
                       updateDraft(activeMarkdown.current);
@@ -1197,16 +1163,16 @@ export default function Home() {
         <div className="actions review-footer">
           {cloudReview?.source && (
             <>
-              <button type="button" disabled={!fixSelection} onClick={() => maskFixExcerpt(false)}>Mask excerpt selection</button>
-              <button type="button" disabled={!fixSelection} onClick={() => maskFixExcerpt(true)}>Mask all excerpt matches</button>
-              <button type="button" disabled={!fixMaskHistory.length} onClick={undoFixMask}>Undo excerpt mask</button>
+              <button type="button" disabled={editingMask || !fixSelection} onClick={() => maskFixExcerpt(false)}>Mask excerpt selection</button>
+              <button type="button" disabled={editingMask || !fixSelection} onClick={() => maskFixExcerpt(true)}>Mask all excerpt matches</button>
+              <button type="button" disabled={editingMask || !cloudReview.history.length} onClick={() => maskFixExcerpt(false,true)}>Undo excerpt mask</button>
             </>
           )}
           <button type="button" autoFocus onClick={() => {
             reviewDialog.current?.close();
             setCloudReview(null);
           }}>Cancel</button>
-          <button className="primary" type="button" disabled={!online || !cloudReview?.text.trim()} onClick={sendCloudReview}>Send to cloud</button>
+          <button className="primary" type="button" disabled={editingMask || !online || !cloudReview?.text.trim()} onClick={sendCloudReview}>Send to cloud</button>
         </div>
       </dialog>
     </main>
