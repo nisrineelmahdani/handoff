@@ -2,24 +2,6 @@ import type { Element, Root } from "hast";
 
 export type EvidenceLine = { number: number; start: number; text: string };
 
-export function logEvidence(logs: string) {
-  const evidence = new Map<string, EvidenceLine[]>();
-  let start = 0;
-  for (const [index, text] of logs.split("\n").entries()) {
-    const request = text.match(/\b(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE)[ \t]+(\/[^\s"'<>]*)(?:[ \t]+(?:(?:→|->|HTTP\/\d(?:\.\d)?)[ \t]+)?([1-5]\d{2})\b)?/i);
-    const status = request?.[2] ?? text.match(/\b(?:HTTP\/\d(?:\.\d)?[ \t]+|status(?:Code)?[ \t]*[=:][ \t]*)([1-5]\d{2})\b/i)?.[1];
-    for (const token of new Set([request?.[1], status, text.trim() ? `Line ${index + 1}` : undefined])) {
-      if (!token) continue;
-      const line = { number: index + 1, start, text };
-      const matches = evidence.get(token);
-      if (matches) matches.push(line);
-      else evidence.set(token, [line]);
-    }
-    start += text.length + 1;
-  }
-  return evidence;
-}
-
 export function linkLogEvidence(evidence: Map<string, EvidenceLine[]>) {
   return () => (tree: Root) => {
     function visit(parent: Root | Element) {

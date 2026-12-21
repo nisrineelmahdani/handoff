@@ -4,6 +4,7 @@ import json
 
 from .analyst import diagnose, render
 from .ai import local_repair, clean, cloud_plan, finish, plan, suggestion
+from .editor import mask, sections, review
 from .engine import compare, evidence, preview, redact
 from .inspection import inspect_source, match_paths
 from .reports import evidence_report
@@ -18,6 +19,7 @@ def analyze(logs, baseline=None):
 def invoke(message: str) -> str:
     request = json.loads(message)
     action = request.pop("action")
-    handlers = {"inspect": inspect_source, "paths": match_paths, "redact": redact, "repair": local_repair, "plan": plan, "finish": finish, "clean": clean, "cloud": cloud_plan,
+    handlers = {"mask": mask, "sections": sections, "review": review,
+                "inspect": inspect_source, "paths": match_paths, "redact": redact, "repair": local_repair, "plan": plan, "finish": finish, "clean": clean, "cloud": cloud_plan,
                 "suggestion": suggestion, "preview": preview, "analyze": analyze, "report": evidence_report}
     return json.dumps(handlers[action](**request))

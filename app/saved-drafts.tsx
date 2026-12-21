@@ -18,7 +18,7 @@ import {
 import { firebaseApp } from "../firebase";
 import { MarkdownEditor } from "./markdown-editor";
 import { ReportExport } from "./report-export";
-import { reportTitle } from "./report-markdown";
+import { reportTitle, useSections } from "./report-markdown";
 
 type SavedDraft = {
   id: string;
@@ -159,6 +159,7 @@ export function SavedDrafts({
   const [list, setList] = useState<{ version: number; drafts?: SavedDraft[]; failed: boolean }>();
   const [retry, setRetry] = useState(0);
   const [opened, setOpened] = useState<SavedDraft | null>(null);
+  const sections = useSections(opened?.markdown);
   const [titleFilter, setTitleFilter] = useState("");
   const currentList = list?.drafts;
   const loadFailed = online && list?.version === refreshVersion + retry && list.failed;
@@ -245,7 +246,7 @@ export function SavedDrafts({
         )}
         {opened !== null && (
           <div className="saved-draft-editor">
-            <MarkdownEditor key={opened.id} id="saved-draft-markdown" label="Edit saved draft" markdown={opened.markdown}
+            <MarkdownEditor sections={sections} key={opened.id} id="saved-draft-markdown" label="Edit saved draft" markdown={opened.markdown}
               onChange={(markdown) => setOpened({ ...opened, markdown })} actions={(
                 <div className="actions editor-actions">
                   <SaveDraftButton draftId={opened.id} markdown={opened.markdown} onSaved={onSaved} />

@@ -2,7 +2,6 @@
 
 import { localPython } from "./local-python";
 import { useEffect } from "react";
-import { logEvidence } from "./log-evidence";
 import { redactLogs } from "./redaction";
 import { Fragment, useRef, useState } from "react";
 import Image from "next/image";
@@ -23,9 +22,9 @@ import {
 } from "firebase/ai";
 import { firebaseApp } from "../firebase";
 import { SaveDraftButton, SavedDrafts, useOnline } from "./saved-drafts";
-import { ReportDiff } from "./report-diff";
+import { ReportDiff, type DiffLine } from "./report-diff";
 import { MarkdownEditor } from "./markdown-editor";
-import { reportSections } from "./report-markdown";
+import { useSections } from "./report-markdown";
 import { GitHubDraftPr, type DraftPrCandidate } from "./github-draft-pr";
 import type { GitHubSource } from "./github-types";
 import {
@@ -39,7 +38,7 @@ import {
 import { ReportExport } from "./report-export";
 import { LogFileImport } from "./log-file-import";
 import type { EvidenceLine } from "./log-evidence";
-import { compareRuns, comparisonPrompt, RunComparison } from "./run-comparison";
+import { type Comparison, RunComparison } from "./run-comparison";
 
 const checkoutLogs = `POST /api/checkout → 504
 POST /api/checkout → 409 ORDER_ALREADY_EXISTS
@@ -77,10 +76,6 @@ type SourcePreview = {
 };
 
 const testPrompt = "Reply with: Handoff is ready.";
-
-const unknownReproduction = `## Known reproduction steps
-
-Unknown. The supplied logs do not describe the actions that triggered the requests.`;
 
 let cloudAppCheck: AppCheck | undefined;
 
@@ -184,35 +179,6 @@ function fallbackPreview(logs: string, baseline: string, notes: string): SourceP
   };
 }
 
-function knownReproductionSection(redactedNotes: string): string {
-  if (!redactedNotes) return unknownReproduction;
-
-  const actions = redactedNotes.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  const steps = actions.map((line) => `- ${line.replace(/[\\`*_{}\[\]<>()#+.!|~&]/g, "\\$&")}`);
-  return ["## Known reproduction steps", "", ...steps].join("\n");
-}
-
-function cleanModelDraft(markdown: string, source: string, hasReproductionNotes: boolean): string {
-  const responseLine = /^\s*(?:[-*+]\s+|\d+[.)]\s+)?(?:\*\*|__)?Response(?:\s+body)?(?:\*\*|__)?\s*:\s*(?:\*\*|__)?\s*(.*?)\s*$/i;
-  const standaloneRedaction = /^\s*(?:[-*+]\s+|\d+[.)]\s+)?\[Redacted\]\s*$/i;
-  const genericQuestion = /^\s*(?:[-*+]\s+|\d+[.)]\s+)?What user actions triggered the logged requests\?\s*$/i;
-  const sourceBodies = new Set(
-    source.split(/\r?\n/).flatMap((line) => {
-      const body = line.match(responseLine)?.[1];
-      return body ? [body] : [];
-    }),
-  );
-
-  return markdown.split("\n").filter((line) => {
-    if (standaloneRedaction.test(line) || (hasReproductionNotes && genericQuestion.test(line))) {
-      return false;
-    }
-
-    const response = line.match(responseLine);
-    return response === null || sourceBodies.has(response[1]);
-  }).join("\n");
-}
-
 const workflow = [
   ["logs", "Add logs"],
   ["mask", "Review & mask"],
@@ -243,17 +209,14 @@ export default function Home() {
     : undefined;
   const previewNotes = preview && preview.notesStart !== null ? preview.text.slice(preview.notesStart).trim() : "";
   const [lab, setLab] = useState<string>();
-  type Analysis = { scenario?: string; analysis?: string; evidence: Record<string, EvidenceLine[]>; comparison: ReturnType<typeof compareRuns> };
+  type Analysis = { scenario?: string; analysis?: string; evidence: Record<string, EvidenceLine[]>; comparison: Comparison; unavailable?: boolean };
   const [analysis, setAnalysis] = useState<{ source: SourcePreview; data: Analysis }>();
   useEffect(() => {
     if (!preview || previewLogs === undefined) return;
     let current = true;
     const timer = window.setTimeout(() => {
       localPython<Analysis>("analyze", { logs: previewLogs, baseline: previewBaseline })
-        .catch(() => ({
-          evidence: Object.fromEntries(logEvidence(previewLogs)),
-          comparison: previewBaseline === undefined ? null : compareRuns(previewBaseline, previewLogs),
-        }))
+        .catch(() => ({analysis:"Local analysis unavailable.", evidence:{}, comparison:null, unavailable:true}))
         .then(data => { if (current) setAnalysis({ source: preview, data }); });
     }, 50);
     return () => { current = false; window.clearTimeout(timer); };
@@ -289,14 +252,15 @@ export default function Home() {
   const repairRequest = useRef(0);
   const [inspection, setInspection] = useState("");
   const [fixFeedback, setFixFeedback] = useState("");
-  const canSuggestFix = draft !== null && reportSections(draft)[0].present;
+  const sections = useSections(draft);
+  const canSuggestFix = !!sections?.[0]?.present;
   const outgoing = cloudReview
     ? cloudReview.text + (cloudReview.source
       ? fixSourceHeader(cloudReview.source.path) + cloudReview.source.excerpt
       : "")
     : "";
-  const [candidate, setCandidate] = useState<{ approved: string; markdown: string; version: number } | null>(null);
-  const [draftSource, setDraftSource] = useState<"Generated on-device" | "Written manually" | "Polished in cloud">("Generated on-device");
+  const [candidate, setCandidate] = useState<{ approved: string; markdown: string; changes: DiffLine[]; version: number } | null>(null);
+  const [draftSource, setDraftSource] = useState<"Local evidence report" | "Generated on-device" | "Written manually" | "Polished in cloud">("Generated on-device");
   const reviewDialog = useRef<HTMLDialogElement>(null);
   const [cloudTask, setCloudTask] = useState<"polish" | "fix" | null>(null);
   const isPolishing = cloudTask !== null;
@@ -439,59 +403,29 @@ export default function Home() {
     requestAnimationFrame(() => document.getElementById("issue-draft")?.focus());
   }
 
-  function maskSelection(allMatches: boolean) {
+  async function maskSelection(allMatches: boolean) {
     if (!preview || !previewField.current) return;
     const { selectionStart, selectionEnd } = previewField.current;
     if (selectionStart === selectionEnd) return;
 
-    const selectedText = preview.text.slice(selectionStart, selectionEnd);
-    const starts = [selectionStart];
-    if (allMatches) {
-      starts.length = 0;
-      for (let start = preview.text.indexOf(selectedText); start !== -1;
-        start = preview.text.indexOf(selectedText, start + selectedText.length)) {
-        starts.push(start);
-      }
+    const version = inputVersion.current;
+    setPreparing(true);
+    try {
+      const result = await localPython<{preview:SourcePreview; lines:number[]; count:number}>("mask", {
+        preview, start:selectionStart, end:selectionEnd, all_matches:allMatches,
+      });
+      if (version !== inputVersion.current || !previewField.current) return;
+      setMaskedLines(new Set(result.lines));
+      setPreviewHistory([...previewHistory, result.preview]);
+      previewField.current.focus({preventScroll:true});
+      previewField.current.setSelectionRange(selectionStart, selectionStart);
+      setHasSelection(false);
+      invalidateReport(`${result.count} masked. ${result.preview.maskCount} total.`);
+    } catch {
+      setInputStatus("Masking failed. Check the selected text before continuing.");
+    } finally {
+      setPreparing(false);
     }
-
-    let cursor = 0;
-    function moveOffset(offset: number) {
-      let updated = offset;
-      for (const start of starts) {
-        if (start >= offset) break;
-        updated += manualMask.length - Math.min(selectedText.length, offset - start);
-      }
-      return updated;
-    }
-
-    const parts: string[] = [];
-    const affectedLines = new Set<number>();
-    let line = 0;
-    for (const start of starts) {
-      const unchanged = preview.text.slice(cursor, start);
-      line += unchanged.split("\n").length - 1;
-      affectedLines.add(line);
-      parts.push(unchanged, manualMask);
-      cursor = start + selectedText.length;
-    }
-    parts.push(preview.text.slice(cursor));
-
-    setMaskedLines(affectedLines);
-    setPreviewHistory([...previewHistory, {
-      text: parts.join(""),
-      logsStart: moveOffset(preview.logsStart),
-      logsEnd: moveOffset(preview.logsEnd),
-      notesStart: preview.notesStart === null ? null : moveOffset(preview.notesStart),
-      baselineRange: preview.baselineRange && {
-        start: moveOffset(preview.baselineRange.start),
-        end: moveOffset(preview.baselineRange.end),
-      },
-      maskCount: preview.maskCount + starts.length,
-    }]);
-    previewField.current.focus({ preventScroll: true });
-    previewField.current.setSelectionRange(selectionStart, selectionStart);
-    setHasSelection(false);
-    invalidateReport(`${starts.length} ${starts.length === 1 ? "match" : "matches"} masked. ${preview.maskCount + starts.length} total.`);
   }
 
   function undoMask() {
@@ -698,15 +632,16 @@ export default function Home() {
       }
 
       const raw = result.response.text();
-      const markdown = await localPython<string>("clean", { markdown: raw, source: text, has_notes: Boolean(previewNotes) })
-        .catch(() => cleanModelDraft(raw, text, Boolean(previewNotes)));
+      const {markdown, changes} = await localPython<{markdown:string; changes:DiffLine[]}>("review", {
+        markdown:raw, source:text, has_notes:Boolean(previewNotes),
+      });
       if (version !== draftVersion.current) return;
       if (!markdown.trim()) {
         setPolishError("The cloud model returned an empty draft. Review the draft and try again.");
         return;
       }
 
-      setCandidate({ approved: text, markdown, version });
+      setCandidate({ approved: text, markdown, changes, version });
       requestAnimationFrame(() => {
         candidateHeading.current?.scrollIntoView({ block: "start" });
         candidateHeading.current?.focus({ preventScroll: true });
@@ -726,14 +661,14 @@ export default function Home() {
     }
   }
 
-  function publishLocalDraft(markdown: string) {
+  function publishLocalDraft(markdown: string, generated = false) {
     if (!/^##[ \t]+Open questions[ \t]*\r?$/im.test(markdown)) {
       setDraftError("The on-device model omitted the Open questions section. Try generating the draft again.");
       return;
     }
     updateDraft(markdown);
     setDraftSourceVersion(inputVersion.current);
-    setDraftSource("Generated on-device");
+    setDraftSource(generated ? "Generated on-device" : "Local evidence report");
     setLocalDraftGeneration((generation) => generation + 1);
     requestAnimationFrame(() => {
       if (document.activeElement === document.body) document.getElementById("draft-stage-heading")?.focus();
@@ -773,6 +708,10 @@ export default function Home() {
         setDraftError("Chrome’s on-device model is unavailable in this browser. Write the report manually or try a supported desktop Chrome.");
         return;
       }
+      if (!plan?.source || !plan.instructions) {
+        setDraftError("Local analysis unavailable. You can still write a manual report.");
+        return;
+      }
       setLocalStage("preparing");
       const model = getGenerativeModel(getOnDeviceAI(), {
         mode: InferenceMode.ONLY_ON_DEVICE,
@@ -781,7 +720,7 @@ export default function Home() {
             initialPrompts: [
               {
                 role: "system",
-                content: [{ type: "text", value: plan?.instructions ?? "Use only supplied facts. Return Markdown with a title, ## Observed behavior and ## Open questions." }],
+                content: [{ type: "text", value: plan.instructions }],
               },
             ],
           },
@@ -797,14 +736,7 @@ export default function Home() {
       }
 
       setLocalStage("generating");
-      const failingLogs = previewLogs ?? "";
-      const source = plan?.source ?? (preview.baselineRange
-        ? [
-          `Failing logs:\n${failingLogs}`,
-          previewNotes && `Reproduction notes:\n${previewNotes}`,
-          includeComparison && comparisonPrompt(active ? comparison : compareRuns(previewBaseline ?? "", failingLogs)),
-        ].filter(Boolean).join("\n\n")
-        : preview.text);
+      const source = plan.source;
       const result = await model.generateContent(source);
       if (!isCurrent()) {
         return;
@@ -817,8 +749,7 @@ export default function Home() {
 
       const raw = result.response.text();
       const markdown = await localPython<string | null>("finish", { markdown: raw, logs, notes: previewNotes })
-        .catch(() => fallbackDraft ?? cleanModelDraft(raw, logs, Boolean(previewNotes)).trim().replace(
-          /^##[ \t]+Open questions[ \t]*\r?$/im, heading => knownReproductionSection(previewNotes) + "\n\n" + heading));
+        .catch(() => fallbackDraft);
       if (!isCurrent()) return;
       if (!markdown && fallbackDraft) { publishLocalDraft(fallbackDraft); return; }
       if (!markdown) {
@@ -826,7 +757,7 @@ export default function Home() {
         return;
       }
 
-      publishLocalDraft(markdown);
+      publishLocalDraft(markdown, markdown !== fallbackDraft);
     } catch {
       if (isCurrent() && fallbackDraft) { publishLocalDraft(fallbackDraft); return; }
       if (isCurrent()) {
@@ -981,17 +912,17 @@ export default function Home() {
                 {(hasSelection || previewHistory.length > 1) && (
                   <div className="actions">
                     {hasSelection && <>
-                      <button type="button" onClick={() => maskSelection(false)}>Mask selection</button>
-                      <button type="button" onClick={() => maskSelection(true)}>Mask all matches</button>
+                      <button type="button" disabled={preparing} onClick={() => maskSelection(false)}>Mask selection</button>
+                      <button type="button" disabled={preparing} onClick={() => maskSelection(true)}>Mask all matches</button>
                     </>}
-                    {previewHistory.length > 1 && <button type="button" onClick={undoMask}>Undo</button>}
+                    {previewHistory.length > 1 && <button type="button" disabled={preparing} onClick={undoMask}>Undo</button>}
                   </div>
                 )}
                 <p role="status" className="muted status">{inputStatus}</p>
                 {preview.baselineRange && (
                   <section className="flow baseline-comparison" aria-labelledby="comparison-heading">
                     <h3 id="comparison-heading">Baseline vs. failing logs</h3>
-                    {active ? <RunComparison comparison={comparison} /> : <p role="status">Comparing runs locally…</p>}
+                    {active?.unavailable ? <p>Local comparison unavailable.</p> : active ? <RunComparison comparison={comparison} /> : <p role="status">Comparing runs locally…</p>}
                     <label className="comparison-option">
                       <input type="checkbox" checked={includeComparison} onChange={(event) => {
                         setIncludeComparison(event.target.checked);
@@ -1007,7 +938,7 @@ export default function Home() {
             )}
           <div className="stage-footer">
             <button type="button" className="text-action" onClick={() => goTo("logs")}>← Back to logs</button>
-            <button type="button" className="primary" onClick={finishMasking}>Done masking <span aria-hidden="true">→</span></button>
+            <button type="button" className="primary" disabled={preparing} onClick={finishMasking}>Done masking <span aria-hidden="true">→</span></button>
           </div>
         </div>
       </section>
@@ -1053,7 +984,7 @@ export default function Home() {
                     requestAnimationFrame(() => cloudTrigger.current?.focus());
                   }}>Accept polished draft</button>
                 </div>
-                <ReportDiff approved={candidate.approved} candidate={candidate.markdown} />
+                <ReportDiff changes={candidate.changes} />
               </section>
             )}
             {draft === null && (
@@ -1096,7 +1027,7 @@ export default function Home() {
             {polishError && <p role="alert">{polishError}</p>}
             {draft !== null && (
               <div key={localDraftGeneration} className={draftSource === "Generated on-device" ? "report-reveal" : undefined}>
-                <MarkdownEditor id="issue-draft" label="Issue draft" markdown={draft} onChange={updateDraft}
+                <MarkdownEditor sections={sections} id="issue-draft" label="Issue draft" markdown={draft} onChange={updateDraft}
                   evidenceIndex={active?.evidence} onJumpToEvidence={jumpToEvidence} actions={(
                     <div className="actions editor-actions">
                       <SaveDraftButton primary reviewRequired={draftOutdated} markdown={draft} onSaved={(text) => {
