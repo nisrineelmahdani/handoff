@@ -1,24 +1,37 @@
 # Local validation report
 
-The implementation was validated on branch `handoff/python-local` at `1f41976`, starting from `85c5d38`. The [academic guide](academic-guide.md) contains the installation steps, exact Docker image digests, pipeline diagram, algorithms and demonstration scripts.
+The implementation was validated on branch `handoff/python-local` at `0dfa2ff`, starting from `22cd362`. The [academic guide](academic-guide.md) contains the installation steps, exact Docker image digests, pipeline diagram, algorithms and demonstration scripts.
+
+## Publication assessment
+
+The local academic demonstration is ready for review. The code was installed from a Git archive into a fresh temporary directory without a copied virtual environment, node_modules, local database, secrets or build output. This validates installation on the tested machine. It does not establish cross-platform support, a production deployment or live external approvals.
+
+| Environment | Validated version |
+| --- | --- |
+| CPython | 3.14.8 |
+| Node and npm | 26.13.1 and 11.20.0 |
+| Next.js and Pyodide | 16.4.6 and 314.0.8 |
+| Docker Engine | 29.9.1 |
+
+The installation used a new venv, the committed pip constraints, npm ci with the committed lockfile, and normal package caches. The test environment uses httpx2 for Starlette TestClient while the GitHub HTTP client continues to use httpx. The ESM declaration resolved the Node module warning. The two optional dependency install scripts remain disabled. npm reports that ESLint 9.39.5 is deprecated. A separate strict installation of ESLint 10 failed on plugin peer dependencies. The release keeps the working lint toolchain.
 
 ## Results
 
 | Check | Observed result |
 | --- | --- |
-| Baseline Pytest | 162 passed |
-| Full Pytest after migration | 187 passed, one Starlette TestClient deprecation warning |
-| Pipeline, contract and recovery subset with Docker required | 21 passed, included in the 187 |
+| Baseline Pytest | 187 passed |
+| Full Pytest after migration | 198 passed with no Pytest warnings |
+| Pipeline, contract and recovery subset with Docker required | 21 passed, included in the 198 |
 | Next.js production build and TypeScript check | Passed |
 | ESLint | Passed |
-| CPython dependency check | Passed in the installed environment. The pinned constraints also passed an offline dry run. |
-| Pyodide masking and offset parity | Passed, with a Node module-format warning |
-| Chrome with local requests only | Masking, comparison, missing model, general source inspection, unsupported deterministic repair and exact profile patch passed |
+| CPython dependency check | Fresh install and pip check passed. |
+| Pyodide masking and offset parity | Passed without the previous module warning |
+| Chrome with local requests only | Masking, comparison, unavailable model, general source inspection, unsupported repair, exact profile patch, 390-pixel layout check, cloud review cancellation and mocked GitHub PR preview passed |
 | Chrome with Docker-backed worker | All three embedded scenarios reached local protection with the draft intact |
 | Docker acceptance probes | Both runtime images passed |
 | Native and Docker regression replay | Each accepted the protected tree and rejected all three individual regressions |
 
-The tests covered expired worker leases, application restart using the same SQLite database, rejection at both approval gates, cancellation, retry, superseded revisions, malformed model replacements, changed incidents, incorrect suites, inconsistent evidence, unresolved findings and unsupported PR repositories or branches. The browser test disabled the on-device model for fallback testing. Successful model parsing used controlled responses. GitHub, Greptile and cloud model behavior were tested with mocks or fixtures. No live PR, remote workflow, reviewer score or Firebase write was used to claim success.
+The new workspace tests exercise tab isolation, mask undo, stale model results, refusal to overwrite edits, exact approved payloads, outdated save blocking, retries, pending-save edits, superseded list reads and revision-bound GitHub operations. The tests also covered expired worker leases, application restart using the same SQLite database, rejection at both approval gates, cancellation, retry, superseded revisions, malformed model replacements, changed incidents, incorrect suites, inconsistent evidence, unresolved findings and unsupported PR repositories or branches. The browser test disabled the on-device model for fallback testing. Successful model parsing used controlled responses. GitHub, Greptile and cloud model behavior were tested with mocks or fixtures. No live PR, remote workflow, reviewer score or Firebase write was used to claim success.
 
 ### Native evidence
 
@@ -37,6 +50,14 @@ The Python and Node images ran fixed probes through the production Docker transp
 A 30-second sleep hit the two-second probe deadline in each runtime. Temporary probe directories disappeared. The final Docker container listing showed no remaining Handoff containers. The native suites ran with the standard five-second per-process deadline. The checks read cgroup enforcement settings without stress-testing resource exhaustion. They cover the tested machine and images. Arbitrary code remains disabled.
 
 ## Reproduce validation
+
+To recreate the clean source tree from the validated code commit, use a new directory and then follow the installation guide. This exports committed files only.
+
+```sh
+release=$(mktemp -d)
+git archive 0dfa2ff | tar -x -C "$release"
+cd "$release"
+```
 
 Start in a shell without QA environment overrides after the installation steps. Use the guide's Docker exports for the second block.
 
@@ -63,14 +84,14 @@ The local measurement counts committed source blobs by byte size, including test
 
 | Source | Bytes | Share |
 | --- | ---: | ---: |
-| Python | 214,436 | 61.34% |
-| TypeScript and TSX | 94,885 | 27.14% |
-| CSS | 22,507 | 6.44% |
-| JavaScript modules | 13,223 | 3.78% |
+| Python | 275,366 | 78.46% |
+| TypeScript and TSX | 33,556 | 9.56% |
+| CSS | 22,507 | 6.41% |
+| JavaScript modules | 14,971 | 4.27% |
 | HTML and Jinja2 | 4,557 | 1.30% |
-| Total | 349,608 | 100% |
+| Total | 350,957 | 100% |
 
-The original four-category calculation gives 62.15% Python, up from 59.05%. The complete five-category figure above includes the new template. Neither measurement reaches the 70–80% goal.
+Python increased from 61.34% to 78.46% on the same five-category basis. TypeScript and TSX decreased from 94,885 to 33,556 bytes. The primary adapter in app/page.tsx decreased from 56,813 to 11,682 bytes. No language overrides were introduced.
 
 ```sh
 git ls-tree -rl HEAD | awk '
@@ -83,4 +104,11 @@ git ls-tree -rl HEAD | awk '
 END {for(ext in sizes) printf "%s %d %.2f%%\n",ext,sizes[ext],100*sizes[ext]/total}'
 ```
 
-Of the original 98,812 TypeScript bytes, the net reduction was 3,927 bytes. The issue desk still holds 56,813 bytes, GitHub controls 10,935 and saved drafts 9,058. The other 18,079 bytes cover editor and report rendering, browser file handling, evidence links, fallback redaction, worker transport, types and framework configuration. Python now owns proposal construction, disclosure masking and undo, report projections, draft normalization, GitHub approval controls and persistent QA decisions. React still coordinates transient state, navigation, asynchronous SDK work, user confirmation and rendering. Replacing those interactions while preserving offline privacy and editor behavior remains unfinished.
+The largest remaining TypeScript file connects the tab-local Python worker to React, keyboard input, selection and browser operations. Separate adapters handle Firebase, model inference and Markdown presentation. The basic JavaScript masking preview remains available if WebAssembly cannot initialize. The Python worker is required for the full desk.
+
+## Remaining boundaries
+
+- The browser walkthrough uses a mocked GitHub status, fetch and PR review. It cancels before publication. External network calls are blocked during the walkthrough.
+- Firebase saves and model replies are tested with controlled data. Live accounts, successful hardware-backed model inference, live Greptile scores and GitHub-hosted workflow runs remain unverified.
+- The responsive check covers the primary repair view at 390 pixels and desktop interaction in Chrome. Other browsers and pixel-level parity remain unverified.
+- The Docker probe verifies reviewed runtimes on this host. Neither the application nor the test suite enables arbitrary untrusted execution.

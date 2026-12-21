@@ -2,9 +2,31 @@
 
 [Academic guide and reproducible demonstrations](docs/academic-guide.md) · [Local validation report](docs/local-validation.md)
 
-Handoff turns developer logs into editable Markdown bug reports. It previews masked bearer tokens and internal hostnames, uses Chrome's on-device model to draft the issue, and can polish an approved draft with Firebase AI Logic. You can copy the Markdown or save it to reopen later in the same browser profile.
+Handoff turns developer logs into editable issue reports and helps a reviewer check a proposed repair. Python runs in the browser for incident analysis and on the local machine for repository integration and regression verification.
 
-The on-device draft uses only the redaction preview and runs without a cloud fallback. Cloud polishing sends the exact draft shown in the confirmation panel. Saving stores the report title, Markdown, and server-generated update time in Firestore. Review the preview and report before sharing or saving real logs.
+**Start without credentials.** Follow [Run locally](#run-locally), open the desk and choose **Resolution lab**. The three bundled cases use real Python and JavaScript regression tests with explicitly simulated GitHub and Greptile decisions. To exercise the full workflow with source files, follow the [three demonstrations](docs/academic-guide.md#three-demonstrations).
+
+## Architecture
+
+```mermaid
+flowchart LR
+    User[Browser events] --> Bridge[React and browser adapters]
+    Bridge --> Desk[Python workspace in a tab-local Pyodide worker]
+    Desk --> View[View and requested operations]
+    View --> Bridge
+    Bridge -->|On-device inference| Model[Chrome model]
+    Bridge -->|Explicit approved requests| Firebase[Firebase AI or Firestore]
+    Bridge -->|Repository operations and reviewed contract IDs| API[Loopback FastAPI]
+    API --> UI[Jinja2 review panel]
+    API --> DB[(SQLite)]
+    DB --> QA[Python QA worker]
+    QA --> Tests[Reviewed Python and Node suites]
+    API -->|Optional authorized actions| Repo[GitHub and Greptile evidence]
+```
+
+The worker owns incident state, masking, report generation, proposal review, saved-draft decisions and GitHub request preparation. React renders its view and connects browser APIs. FastAPI independently checks permissions, file revisions and approval proofs. See the [complete pipeline](docs/academic-guide.md#pipeline) and [privacy boundaries](backend/README.md#where-data-goes).
+
+Raw logs remain in the tab. Review masks carefully before sharing. Cloud polishing sends the exact approved text. Saving writes the report title, Markdown and server-generated update time to Firestore. A reload clears unsaved editor state. SQLite retains local fixture runs and their decisions.
 
 ## Try Handoff
 
@@ -20,16 +42,31 @@ The screenshot uses synthetic checkout data and a simulated cloud response.
 
 ## Run locally
 
-Follow the [Python application guide](backend/README.md) for setup, architecture, data handling and tests. The local resolution lab uses synthetic input, native Python and Node tests, and explicitly mocked external reviews. Firebase and GitHub credentials are optional for this lab.
+Use Python 3.14, Node 26, npm and OpenSSL. Follow the [Python application guide](backend/README.md) for setup, architecture, data handling and tests. The local resolution lab uses synthetic input, native Python and Node tests, and explicitly mocked external reviews. Firebase and GitHub credentials are optional for this lab.
 
 ```sh
-python3 -m venv .venv
-.venv/bin/python -m pip install -r backend/requirements-test.txt
+python3.14 -m venv .venv
+.venv/bin/python -m pip install -c backend/constraints-local.txt -r backend/requirements-test.txt
 npm ci
 .venv/bin/python -m backend.local
 ```
 
 Open [the issue desk](http://localhost:3000). Choose **Resolution lab** to run reference regressions alongside the open draft. When a reviewed full-file patch matches, **Verify this exact patch locally** opens its matching case. For Firebase or GitHub configure the applicable entries from .env.example in .env.local. Keep existing environment files private.
+
+For an isolated run, use the [pinned Docker setup](docs/academic-guide.md#reproduce-the-local-environment). Without configured images the default local runner accepts only digest-pinned native fixtures. Arbitrary source execution stays disabled in both modes.
+
+## Verify the installation
+
+```sh
+.venv/bin/python -m pytest -q
+.venv/bin/python -m backend.verification.replay
+npm run lint
+npm run build
+node scripts/test-local-python.mjs
+.venv/bin/python -m backend.local --production
+```
+
+Stop the development launcher before starting the production launcher. With Chrome installed, run `node scripts/browser-smoke.mjs` in another terminal. This test blocks external requests and intercepts GitHub review calls locally. See the [validation report](docs/local-validation.md) for the scope of testing.
 
 ## Firebase setup
 

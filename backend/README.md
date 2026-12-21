@@ -15,7 +15,7 @@ The lab and local evidence processing need no cloud credentials. Firebase AI, Fi
 
 ## Where data goes
 
-1. The Next.js issue desk handles input, manual masking, editing and Firebase browser SDK calls. The disposable Web Worker runs Python with self-hosted Pyodide. It loads approximately 9 MiB of WebAssembly plus the standard library. Incident strings are passed as JSON data, never interpolated into Python. A browser fallback still previews recognized masks if WebAssembly fails. Manual mask processing, comparison, report checklists, AI planning and proposal verification require the Python runtime.
+1. Each tab starts one dedicated Web Worker running Python with self-hosted Pyodide. It retains the workspace for the life of that page. The Next.js adapter forwards browser events, renders the returned view and calls browser SDKs. It loads approximately 9 MiB of WebAssembly plus the standard library. Incident strings are passed as JSON data, never interpolated into Python. A browser fallback still previews recognized masks if WebAssembly fails. Manual mask processing, comparison, report checklists, AI planning and proposal verification require the Python runtime.
 2. Python normalizes log entries, masks recognized credentials and identifiers, maps UTF-16 selection offsets, extracts requests, errors and stack frames, and ranks provisional severity. The model can suggest a hypothesis and missing information. Confirmed observations are rendered directly from reviewed lines. A citation verifies that a line exists. It cannot establish a model's interpretation. Always review the masks, evidence and draft.
 3. Model inference defaults to the device. There is no automatic cloud fallback. Cloud polishing or advice requires a separate review of the exact outgoing text. Saving a draft is a separate explicit Firestore write. The Python privacy check blocks these operations when it cannot run or detects remaining recognized secrets. Pattern masking cannot guarantee removal of arbitrary sensitive information.
 4. FastAPI listens on loopback port 8100. Next.js rewrites the GitHub and lab paths to it. No HTTP endpoint accepts raw incident logs for analysis. The GitHub adapter receives branch selections, approved report text, test proposals and patches. It rechecks repository permissions, original file content, revision and review proof. OAuth state and opaque sessions are process-local. Use one API process. Restarting requires a new sign-in.
@@ -58,9 +58,19 @@ Check for the docker executor, expected image IDs, passing controls, verified re
 
 ## Frontend boundary
 
-Python owns the review workflow, SQLite transitions, GitHub authorization and verification, plus browser-local incident analysis, report checks, mask offsets and diff generation. The Python-rendered review panel works with forms and revision checks. Using server-rendered forms for the primary editor would require sending editor data to the server or rebuilding its client-side bindings. The primary React shell therefore retains browser state, file and selection events, SDK calls, consent dialogs and rendering.
+The browser worker imports the allowlist in `public/incident-modules.mjs`. The same list controls staging. Python receives serialized events and returns a view of text, controls and explicit operations. Browser responses are matched to pending requests. Changing a draft invalidates an outstanding model response and any proposal approval.
 
-The TypeScript audit found the largest remaining surfaces in the issue desk, GitHub controls and saved drafts. Remaining helpers cover the Pyodide bridge, Markdown evidence links, browser export, redaction fallback, routing and Firebase initialization. Synchronous browser safeguards remain available before asynchronous Python checks complete.
+| Component | Responsibility |
+| --- | --- |
+| `incidents/workspace.py` | Incident revisions, redaction history, accepted evidence, report lifecycle, AI requests and stale response checks |
+| `incidents/interface.py` | Desk layout, available actions, status messages and confirmation views |
+| `incidents/library.py` | Draft selection, local filtering, blocked saves and handling edits during a save |
+| `incidents/repository.py` | GitHub file selection, branch checks, candidate review, cancellation and evidence actions |
+| `app/page.tsx` | Event transport, immediate input echo, focus, selection, clipboard, dialogs and rendering |
+| `app/firebase-adapter.ts`, `app/model-adapter.ts` | Firebase authentication, document transport, model SDKs and inference-source checks |
+| `pipeline/` | Autoescaped Jinja2 views, SQLite leases, versioned approvals and QA transitions |
+
+The adapter keeps a basic redaction preview for a failed WebAssembly startup. Full report generation and verification require the Python runtime. Raw incident input is never passed to a FastAPI rendering route.
 
 ## Local commands
 

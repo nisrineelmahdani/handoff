@@ -99,4 +99,8 @@ For recovery, stop at an approval gate, restart the launcher and open **Recent l
 
 ## Interface decision
 
-FastAPI and Jinja2 render the persistent workflow with autoescaping and versioned POST forms. A refresh runs only while the worker has work. HTMX would require another script and a change to the panel's script-free content policy. Its partial updates did not justify that change for this panel. React still owns interactive editor events, transient UI state, browser SDK calls and rendering. Python runs in the browser for sensitive transformations so a server round trip is unnecessary. See the [validation report](local-validation.md) for the remaining migration scope.
+FastAPI and Jinja2 render the persistent workflow with autoescaping and versioned POST forms. A refresh runs only while the worker has work. HTMX would require another script and a change to the panel's script-free content policy. Its partial updates did not justify that change for this panel. The primary desk uses a separate approach to keep raw input local. A Python workspace in a dedicated Pyodide worker handles each event, determines the next state and returns a data-only view. React reconciles this view with the DOM. Its adapters handle immediate keystroke echo, focus, file reads, selections, Markdown rendering and browser SDK calls.
+
+For example, accepting a redaction preview enables the draft stage. Editing the original logs invalidates that approval and leaves the existing draft marked for review. A late AI response carrying an old request identifier is ignored. An explicit save checks the record locally and preserves the distinction between the saved text and edits made while the write was pending.
+
+The [validation report](local-validation.md) gives reproducible measurements and integration limits.
