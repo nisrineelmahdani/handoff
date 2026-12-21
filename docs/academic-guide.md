@@ -4,7 +4,7 @@ Handoff takes a reviewed incident from evidence collection to an editable issue,
 
 ## Reproduce the local environment
 
-The tested platform used macOS, CPython 3.14.8, Node 26.13.1, npm 11.20.0, Chrome, OpenSSL and Docker Desktop with Engine 29.9.1. Run from the repository root in a fresh checkout. Dependency installation requires registry access or populated local caches. The current project already has its dependencies installed.
+The tested platform used macOS, CPython 3.14.8, Node 26.13.1, npm 11.20.0, Chrome, OpenSSL and Docker Desktop with Engine 29.9.1. Run from the repository root in a fresh checkout. Dependency installation requires registry access or populated local caches.
 
 ```sh
 python3.14 -m venv .venv

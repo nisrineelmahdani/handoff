@@ -1,4 +1,6 @@
-# Local validation report
+# Historical local validation report
+
+This earlier installation run predates the academic freeze. See the [204-test validation record](operational-validation.md) for the final implementation.
 
 The implementation was validated on branch `handoff/python-local` at `0dfa2ff`, starting from `22cd362`. The [academic guide](academic-guide.md) contains the installation steps, exact Docker image digests, pipeline diagram, algorithms and demonstration scripts.
 

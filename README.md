@@ -1,6 +1,10 @@
 # Handoff
 
-[Academic guide and reproducible demonstrations](docs/academic-guide.md) · [Local validation report](docs/local-validation.md)
+**Academic edition · v1.0.0-academic**
+
+The official demonstration runs locally on macOS or Linux. The application is frozen at [78519ab](https://github.com/nisrineelmahdani/handoff/commit/78519abac9667b64875cecc32d4bf8197baec116). This edition adds documentation only.
+
+[Installation](#run-locally) · [Three-case walkthrough](#demonstrate-the-three-cases) · [Pipeline and Python concepts](docs/academic-guide.md#pipeline) · [Validation and production limits](docs/operational-validation.md)
 
 Handoff turns developer logs into editable issue reports and helps a reviewer check a proposed repair. Python runs in the browser for incident analysis and on the local machine for repository integration and regression verification.
 
@@ -42,20 +46,43 @@ The screenshot uses synthetic checkout data and a simulated cloud response.
 
 ## Run locally
 
-Use Python 3.14, Node 26, npm and OpenSSL. Follow the [Python application guide](backend/README.md) for setup, architecture, data handling and tests. The local resolution lab uses synthetic input, native Python and Node tests, and explicitly mocked external reviews. Firebase and GitHub credentials are optional for this lab.
+Extract the source archive and open a terminal in the directory containing `package.json`. Use Python 3.14, Node 26, npm and OpenSSL. The tested versions were CPython 3.14.8 and Node 26.13.1. Installation requires package registry access or populated caches. Leave ports 3000 and 8100 free. Follow the [Python application guide](backend/README.md) for setup, architecture, data handling and tests. The local resolution lab uses synthetic input, native Python and Node tests, and explicitly mocked external reviews. Firebase and GitHub credentials are optional for this lab.
 
 ```sh
 python3.14 -m venv .venv
 .venv/bin/python -m pip install -c backend/constraints-local.txt -r backend/requirements-test.txt
 npm ci
-.venv/bin/python -m backend.local
+export NEXT_TELEMETRY_DISABLED=1
+npm run build
+.venv/bin/python -m backend.local --production
 ```
 
 Open [the issue desk](http://localhost:3000). Choose **Resolution lab** to run reference regressions alongside the open draft. When a reviewed full-file patch matches, **Verify this exact patch locally** opens its matching case. For Firebase or GitHub configure the applicable entries from .env.example in .env.local. Keep existing environment files private.
 
 For an isolated run, use the [pinned Docker setup](docs/academic-guide.md#reproduce-the-local-environment). Without configured images the default local runner accepts only digest-pinned native fixtures. Arbitrary source execution stays disabled in both modes.
 
+The launcher starts Next.js, FastAPI and the independent QA worker. Press Ctrl+C to stop them. Repeat only the final command to restart. Local runs persist in `.handoff/local.db`. Unsaved editor text disappears on reload.
+
+## Demonstrate the three cases
+
+Open **Resolution lab** at the top of the desk. Use the synthetic reference cards, with no account or AI model required.
+
+| Choose Run for | Before repair | After repair |
+| --- | --- | --- |
+| Duplicate webhook delivery | Two records for one event | One record, distinct events preserved |
+| Missing Python profile | AttributeError on missing input | HTTP 400, valid profiles preserved |
+| Checkout timeout and retry | Retry returns 409 | Retry returns 200 with the original order |
+
+1. Run one card. Inspect its report, patch, native test and before/after controls.
+2. Choose **Approve mock draft**. The Greptile score is simulated. No remote PR is created.
+3. Choose **Approve local regression check**. Wait for **Regression protection demonstrated**.
+4. Expand **CI evidence**. The fixed copy passes and the deliberately broken copy fails. Repeat for the other cards.
+
+For the full editor workflow, follow the [log and source file guide](docs/academic-guide.md#three-demonstrations).
+
 ## Verify the installation
+
+Stop the launcher first. Expect 204 passing Python tests. Replay succeeds when the fixed tree exits 0 and each deliberately regressed copy exits 1.
 
 ```sh
 .venv/bin/python -m pytest -q
@@ -66,7 +93,7 @@ node scripts/test-local-python.mjs
 .venv/bin/python -m backend.local --production
 ```
 
-Stop the development launcher before starting the production launcher. With Chrome installed, run `node scripts/browser-smoke.mjs` in another terminal. This test blocks external requests and intercepts GitHub review calls locally. See the [validation report](docs/local-validation.md) for the scope of testing.
+With Chrome installed, run `node scripts/browser-smoke.mjs` in another terminal. This test blocks external requests and intercepts GitHub review calls locally. See the [academic validation record](docs/operational-validation.md) and [earlier installation report](docs/local-validation.md).
 
 ## Firebase setup
 
