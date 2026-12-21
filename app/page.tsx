@@ -250,6 +250,18 @@ export default function Home() {
   const [fixMaskHistory, setFixMaskHistory] = useState<string[]>([]);
   const [fixResult, setFixResult] = useState<FixSuggestion | null>(null);
   const repairRequest = useRef(0);
+  const [contracts, setContracts] = useState<Record<string,string>>();
+  useEffect(() => {
+    if (!fixResult?.contract) return;
+    let current = true;
+    fetch("/pipeline/contracts", {cache:"no-store", referrerPolicy:"no-referrer"})
+      .then(response => response.ok ? response.json() : {})
+      .then(data => { if (current) setContracts(data); })
+      .catch(() => { if (current) setContracts({}); });
+    return () => { current = false; };
+  }, [fixResult]);
+  const labVisible = lab && (!lab.includes("contract=") || (fixResult?.contract && lab.endsWith(fixResult.contract)));
+  const matched = fixResult?.contract && contracts?.[fixResult.contract];
   const [inspection, setInspection] = useState("");
   const [fixFeedback, setFixFeedback] = useState("");
   const sections = useSections(draft);
@@ -783,7 +795,7 @@ export default function Home() {
           <p className="tagline"><strong>The Issue Desk</strong> <span>From raw logs to a shareable issue.</span></p>
         </div>
         <div className="header-tools">
-          <button type="button" aria-expanded={!!lab} onClick={() => setLab(lab ? undefined : "/pipeline")}>Resolution lab</button>
+          <button type="button" aria-expanded={!!labVisible} onClick={() => setLab(labVisible ? undefined : "/pipeline")}>Resolution lab</button>
           <span className="demo-tag">#BuildHybridAI</span>
           {!online && <span className="offline-label" role="status">Offline</span>}
           <button type="button" aria-expanded={showSaved} aria-controls="workspace-saved-drafts" onClick={() => {
@@ -793,7 +805,7 @@ export default function Home() {
         </div>
       </header>
 
-      {lab && <section className="flow compact" aria-label="Local verification">
+      {labVisible && <section className="flow compact" aria-label="Local verification">
         <p>Reference fixtures only · your logs and patches stay in the desk. GitHub and Greptile are simulated here.</p>
         <iframe key={lab} title="Resolution lab" src={lab} referrerPolicy="no-referrer"
           style={{width:"100%", height:"65vh", border:"1px solid #e1ddd5", borderRadius:14}} />
@@ -1109,6 +1121,11 @@ export default function Home() {
                     {fixResult.needed && <p className="fix-needed">{fixResult.needed}</p>}
                     {fixResult.patch && (
                       <>
+                        {matched ? <button type="button" onClick={() => {
+                          setLab("/pipeline?case=" + matched + "&contract=" + fixResult.contract);
+                          window.scrollTo(0, 0);
+                        }}>Verify this exact patch locally</button> : contracts &&
+                          <p>No matching local QA contract available. This proposal remains unverified.</p>}
                         <h4 id="fix-patch-heading">Suggested patch against the reviewed excerpt</h4>
                         <pre className="source-preview" tabIndex={0} aria-labelledby="fix-patch-heading">{fixResult.patch}</pre>
                       </>

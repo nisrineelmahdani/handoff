@@ -6,6 +6,7 @@ export type FixSuggestion = {
   test: string;
   needed?: string;
   patch?: string;
+  contract?: string;
 };
 
 export function validFixPath(path: string) {

@@ -29,8 +29,8 @@ class Store:
     def connect(self):
         return sqlite3.connect(self.path, isolation_level=None, timeout=5)
 
-    def create(self, scenario):
-        run = Pipeline(scenario=scenario)
+    def create(self, scenario, contract=None):
+        run = Pipeline(scenario=scenario, contract=contract)
         run.checkpoint(run.stage, "Loaded a local demonstration fixture.")
         with closing(self.connect()) as db:
             db.execute("INSERT INTO runs(id,revision,stage,data) VALUES(?,?,?,?)",

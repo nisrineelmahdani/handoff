@@ -9,6 +9,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.developer import TARGETS
+from backend.incidents.ai import contract_id
 
 
 class Stage(StrEnum):
@@ -45,6 +46,7 @@ class Pipeline(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str = Field(default_factory=lambda: uuid4().hex)
     scenario: str
+    contract: str | None = None
     stage: Stage = Stage.RECEIVED
     revision: int = 0
     attempt: int = 1
@@ -74,7 +76,8 @@ class Pipeline(BaseModel):
         original = sha256(target.original).hexdigest()
         test = sha256(target.test).hexdigest()
         candidate = sha256(self.proposal["content"].encode()).hexdigest()
-        return (self.verification.get("status") == "verified" and
+        return ((not self.contract or contract_id(self.proposal["patch"]) == self.contract) and
+                self.verification.get("status") == "verified" and
                 self.review_digest == self.fingerprint() and
                 self.verification.get("originalSha256") == original and
                 self.verification.get("testSha256") == test and

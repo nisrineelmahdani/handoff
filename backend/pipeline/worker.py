@@ -8,6 +8,7 @@ import tempfile
 
 from backend.developer import ROOT, TARGETS, propose
 from backend.github.reviews import BOT, parse_review
+from backend.incidents.ai import contract_id
 from backend.incidents.analyst import diagnose, render
 from backend.verification.native import verify_pair
 from backend.verification.protect import regression
@@ -49,6 +50,9 @@ def advance(run):
         run.checkpoint(Stage.ANALYZED, "Classified the incident and separated observations from hypotheses.")
     elif run.stage == Stage.ANALYZED:
         run.proposal = propose(run.analysis, target.path, target.original.decode())
+        if run.contract and contract_id(run.proposal["patch"]) != run.contract:
+            run.invalidate()
+            return
         run.checkpoint(Stage.PREPARED, "Validated a scoped edit and selected a native test contract.")
     elif run.stage == Stage.PREPARED:
         run.verification = verify_pair(run.scenario, target.original, run.proposal["content"].encode(),

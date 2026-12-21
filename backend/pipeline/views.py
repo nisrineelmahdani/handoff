@@ -6,9 +6,12 @@ import json
 from urllib.parse import parse_qs, urlsplit
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 
 from backend.developer import TARGETS
+from backend.incidents.ai import contract_id, excerpt_patch
+from backend.incidents.repairs import repair
+from backend.verification.native import eligible
 from .model import Stage, RETRYABLE, RISKS, WORK
 from .store import Conflict, Store
 
@@ -72,6 +75,9 @@ def display(run):
     panels = [f"<section><h2>{run.stage.value}</h2><ol>{timeline}</ol></section>"]
     if run.stage in WORK:
         panels.append("<p role='status'>Waiting for the local QA worker. This page refreshes every three seconds.</p>")
+    if run.contract:
+        panels.append(f"<section>Requested patch SHA-256 <code>{escape(run.contract)}</code>"
+                      "<p>Evidence applies to the reviewed fixture and its controls only.</p></section>")
     if run.report:
         panels.append(block("Incident report, evidence and hypothesis", run.report))
     if run.proposal:
@@ -110,12 +116,33 @@ Candidate SHA-256 <code>{escape(qa['candidateSha256'])}</code></section>""")
     return page(LABELS[run.scenario], "".join(panels), run.stage in WORK)
 
 
+def contracts():
+    catalog = {}
+    for case, target in TARGETS.items():
+        source = target.original.decode()
+        candidate = repair(case, source)
+        if eligible(case, source.encode(), candidate.encode(), target.test):
+            patch = excerpt_patch(target.path, source, candidate)
+            catalog[contract_id(patch)] = case
+    return catalog
+
+
+@router.get("/contracts")
+def catalog(request: Request):
+    local(request)
+    return JSONResponse(contracts(), headers=HEADERS)
+
+
 @router.get("")
 def home(request: Request):
     local(request)
     selected = request.query_params.get("case")
+    contract = request.query_params.get("contract")
+    if contract and (not selected or contracts().get(contract) != selected):
+        raise HTTPException(409, "This patch has no matching reviewed contract.")
+    suffix = "?contract=" + contract if contract else ""
     cards = "".join(f"""<section><h2>{label}</h2><p>{RISKS[name]}</p>
-<form action="/pipeline/start/{name}" method="post"><button>Run {label.lower()}</button></form></section>"""
+<form action="/pipeline/start/{name}{suffix}" method="post"><button>Run {label.lower()}</button></form></section>"""
                     for name, label in LABELS.items() if selected not in LABELS or name == selected)
     return page("Incident resolution", '<div class="grid">' + cards + '</div>')
 
@@ -125,7 +152,10 @@ def start(scenario: str, request: Request):
     local(request)
     if scenario not in TARGETS:
         raise HTTPException(404)
-    run = Store().create(scenario)
+    contract = request.query_params.get("contract") or None
+    if contract and contracts().get(contract) != scenario:
+        raise HTTPException(409, "The selected contract has changed.")
+    run = Store().create(scenario, contract)
     return RedirectResponse("/pipeline/" + run.id, status_code=303, headers=HEADERS)
 
 

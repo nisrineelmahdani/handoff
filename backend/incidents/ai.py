@@ -1,6 +1,7 @@
 """Local AI policy. Only the browser adapter has access to model SDKs."""
 
 import json
+from hashlib import sha256
 import re
 from difflib import SequenceMatcher
 
@@ -107,6 +108,11 @@ def excerpt_patch(path, excerpt, replacement):
     return "\n".join(lines) + "\n"
 
 
+def contract_id(patch):
+    """Full-file patch includes both file names and both sets of source lines."""
+    return sha256(patch.encode()).hexdigest()
+
+
 def suggestion(text, source=None):
     raw = re.sub(r"^```(?:json)?\s*(.*?)\s*```$", r"\1", text.strip(), flags=re.S | re.I)
     if len(raw) > 100000:
@@ -131,7 +137,7 @@ def suggestion(text, source=None):
                     return dict(result, needed="Review Python syntax before preparing a patch.")
             patch = excerpt_patch(source["path"], source["excerpt"], replacement)
         if patch:
-            result["patch"] = patch
+            result.update(patch=patch, contract=contract_id(patch))
         elif not source["path"]:
             result["needed"] = "Provide the excerpt’s repository-relative file path for a patch."
         else:
@@ -174,4 +180,4 @@ def local_repair(logs, path, source):
                 "profile": "Expect status 400 for missing input and preserve valid names.",
                 "checkout": "Expect status 200 on retry, one order and distinct keys unaffected.",
                 "webhook": "Expect one record per event ID, with distinct events preserved."}[scenario],
-            "patch": patch}
+            "patch": patch, "contract": contract_id(patch)}
