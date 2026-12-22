@@ -51,12 +51,12 @@ def inputs(app):
     selector = element("select", *(element("option", s, value=s) for s in ("Local workspace", "GitHub")),
                        bind="provider", value=app.provider, aria_label="Repository")
     return element("section",
-        element("p", "INCIDENT WORKSPACE", css="kicker"),
+        box(element("brand"), "Handoff", css="wordmark", aria_hidden=True),
         heading("What went wrong?", "logs-stage-heading"),
-        element("p", "Paste a failing request, a stack trace or a few lines of logs.", css="intro"),
+
         box(box(element("label", "Incident logs", htmlFor="logs"),
                 element("span", "Processed in this browser", css="privacy"), css="spread"),
-            element("textarea", id="logs", rows=8, spellCheck=False, placeholder="Paste logs here…",
+            element("textarea", id="logs", rows=4, spellCheck=False, placeholder="Paste logs, a stack trace or a failing request…",
                     bind="logs", value=data["logs"], disabled=app.loading),
             element("file"), css="composer"),
         box(box(element("span", "Repository"), selector, css="repo-select"),
