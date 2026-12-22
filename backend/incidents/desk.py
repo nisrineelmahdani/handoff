@@ -63,6 +63,10 @@ def proposal(provider, report, source=None, github=None, logs="", text=""):
         result = suggestion(text, source)
     else:
         raise ValueError("Unknown provider")
+    return bind_candidate(result, report, source, github)
+
+
+def bind_candidate(result, report, source, github):
     if not github or not result.get("patch"):
         return result
     if (source["path"] != github["path"] or not re.fullmatch("[0-9a-f]{40}", github["sha"])

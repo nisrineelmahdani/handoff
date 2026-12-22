@@ -622,3 +622,19 @@ button.primary:hover:not(:disabled){background:#ccc4ff;color:#131417}
   .rail b { font-size:10px }
   .run [id][tabindex="-1"],.run #verification { scroll-margin-top:158px }
 }
+
+/* Model choice and consent share the same reading width as the incident. */
+.intake .submit { gap:12px }
+.intake .repo-select { gap:8px }
+.mode-note { color:var(--muted); text-align:center; font-size:13px; line-height:1.6 }
+.inference { max-width:760px }
+.inference p,.run section p { line-height:1.65 }
+.inference .actions { margin-top:20px; gap:12px }
+.inference pre,.run section pre { tab-size:2; font-size:13px; line-height:1.7 }
+.inference .primary { display:inline-flex; align-items:center }
+.run section details > summary { padding-block:7px }
+@media(max-width:720px){
+  .intake .submit > * { width:100%; justify-content:space-between }
+  .intake .repo-select select { width:60%; min-height:42px }
+  .inference .actions button { width:100% }
+}

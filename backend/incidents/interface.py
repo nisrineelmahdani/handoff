@@ -3,7 +3,7 @@
 import json
 
 from .analyst import diagnose
-from .ai import valid_path
+from .ai import valid_path, contract_id
 from .engine import utf16_length
 from .workspace import Workspace, EXAMPLES
 
@@ -45,6 +45,31 @@ def header(app):
         element("span", "Local session" if app.online else "Offline", css="session" if app.online else "session offline"), css="workspace-header")
 
 
+def model_step(app):
+    context = app.intake or {}
+    busy = bool(app.task)
+    cloud = app.task == "reason" and app.pending["state"] == "cloud"
+    ready = app.online and app.cloud_ready
+    title = ("Loading reviewed source…" if app.task == "context" else
+             "Analyzing the incident and preparing a repair…" if busy else "Review before sending")
+    return element("section",
+        progress(1, "Running" if busy else "Needs attention"),
+        heading(title, "model-step"),
+        message(context.get("notice")),
+        disclosure("On-device suggestion", context["local"]["change"]) if context.get("local") else None,
+        element("p", ("gemini-3.5-flash-lite · Cloud" if cloud else "Gemini Nano · On-device")
+                if busy else "Firebase Gemini · gemini-3.5-flash-lite") if app.task != "context" else None,
+        element("progress", value=app.progress, max=1, aria_label="Model download")
+        if app.progress is not None else None,
+        None if busy else box(
+            element("p", "Check the exact incident data below. Cancel to remove sensitive details before sharing."),
+            element("pre", context["payload"], tabIndex=0),
+            message("Cloud unavailable. Check your connection and Firebase App Check." if not ready else None)),
+        box(button("Approve and send", "consent-model", disabled=not ready, css="primary") if not busy else None,
+            button("Continue locally", "local-only", css="primary" if not ready else "quiet") if not busy else None,
+            button("Cancel", "cancel-model"), css="actions"), css="run inference")
+
+
 def inputs(app):
     source = app.source
     data = source.inputs
@@ -60,8 +85,14 @@ def inputs(app):
                     bind="logs", value=data["logs"], disabled=app.loading),
             element("file"), css="composer"),
         box(box(element("span", "Repository"), selector, css="repo-select"),
+            box(element("span", "AI mode"),
+                element("select", *(element("option", name, value=name) for name in ("On-device", "Cloud", "Hybrid")),
+                        bind="mode", aria_label="AI mode", value=app.mode, disabled=app.loading), css="repo-select"),
             button("Starting…" if app.loading else "Analyze incident", "preview", css="primary",
                    id="preview-redaction-action", disabled=app.loading or not data["logs"].strip()), css="spread submit"),
+        element("p", {"On-device": "Gemini Nano runs in your browser. Local rules take over if unavailable.",
+                      "Cloud": "Review what goes to Gemini before sending anything.",
+                      "Hybrid": "Try Gemini Nano first. Cloud escalation always asks for consent."}[app.mode], css="mode-note"),
         message("Reviewed webhook fixture · Runs locally before any GitHub action." if app.demo
                 else source.status),
         box(button("Load demo incident", "sample", "Duplicate webhook", disabled=app.loading),
@@ -261,17 +292,34 @@ def flow(app):
                     button("Back to workspace", "back", disabled=bool(app.task)), css="spread"),
                 heading(r["title"], "run-title"),
                 element("p", "GitHub PR linked" if state=="LINKED" else r["stage"], role="status", css="state")]
+    insight = app.insight or {}
+    if insight.get("notice"):
+        sections.append(message(insight["notice"]))
+    model = insight.get("origin")
     if analysis:
         targets[1] = "analysis"
         sections.append(element("section", box(heading("Incident analysis", "analysis", "h3"),
                         element("span", service + "  ·  " + analysis["severity"] + " severity", css="severity"), css="spread"),
-                        element("p", observation), element("p", "Likely cause · " + (analysis["hypothesis"] or "Unknown")),
+                        element("p", observation),
+                        element("p", "AI hypothesis · " + insight["hypothesis"] if model else
+                                "Likely cause · " + (analysis["hypothesis"] or "Unknown")),
+                        element("small", model or "Deterministic analysis", css="muted"),
+                        disclosure("Next check", insight["verify"]) if model else None,
                         disclosure("Evidence and redacted logs", r["report"])))
     if proposal:
         targets[2] = "repair"
+        matched = bool(model and insight.get("accepted") and
+                       contract_id(proposal["patch"]) == insight.get("contract"))
         sections.append(element("section", box(heading("Proposed repair", "repair", "h3"),
-                                element("span", "Deterministic", css="muted"), css="spread"),
-                                element("p", explanation), element("code", proposal["path"]),
+                                element("span", model if matched else "Deterministic", css="muted"), css="spread"),
+                                element("p", insight["change"] if matched else explanation),
+                                element("details", element("summary", "AI suggestion · unverified"),
+                                        element("p", insight["change"]),
+                                        element("p", "No matching reviewed patch. Only the deterministic repair enters QA."),
+                                        element("pre", insight["patch"]) if insight.get("patch") else None)
+                                if model and not matched else None,
+                                disclosure("AI test idea · unverified", insight["test"]) if model else None,
+                                element("code", proposal["path"]),
                                 patch_view(proposal["diff"]), disclosure(proposal["testPath"], proposal["test"])))
     if r["active"]:
         next_step = {"RECEIVED": "Analyzing the local fixture", "ANALYZED": "Preparing the repair and test",
@@ -411,11 +459,17 @@ def draft_editor(app):
         art = [element("span", css="desk-" + icon) for icon in ("log-lines", "arrow", "issue-page")]
         return box(box(*art, css="desk-illustration", aria_hidden=True),
             box(element("h3", "Make an issue from your logs"),
-                element("p", "Generate a draft on this device, then edit it before sharing.", css="muted")),
-            box(button("Generate draft locally", "generate", disabled=bool(app.task), css="primary"),
+                element("p", "Start with masked evidence. Include source for a proposed patch.", css="muted")),
+            element("details", element("summary", "Add source code"),
+                    box(*field("File path", "model-path", "path", app.path, type="text", maxLength=240),
+                        *field("Relevant source", "model-excerpt", "excerpt", app.excerpt, 6, maxLength=24000),
+                        css="field")) if app.provider == "Local workspace" else
+            message("Using " + app.github["path"] if app.github else "No repository file selected."),
+            box(button("Analyze · " + app.mode, "analyze-masked", disabled=bool(app.task), css="primary"),
+                button("Generate draft locally", "generate", disabled=bool(app.task)),
                 button("Write manually", "manual", css="text-action"), css="actions"), css="draft-start flow")
     return box(element("editor", editor_actions(app), evidenceIndex=app.source.evidence),
-               css="report-reveal" if app.origin == "Generated on-device" else None)
+               css="report-reveal" if app.origin.startswith("Generated on-device") else None)
 
 
 def proposal(app):
@@ -423,6 +477,8 @@ def proposal(app):
     if not fix:
         return None
     fields = [("verify", "What to verify"), ("change", "Suggested change"), ("test", "Regression test")]
+    if fix.get("hypothesis"):
+        fields.insert(0, ("AI hypothesis", "hypothesis"))
     changes = [box(element("dt", label), element("dd", fix[key])) for key, label in fields]
     patch = fix.get("patch")
     verification = None
@@ -464,9 +520,9 @@ def repairs(app):
         button("Identify affected functions", "inspect", disabled=busy or not valid) if with_code else None,
         element("pre", app.inspection, css="source-preview") if app.inspection else None,
         button("Check for a local repair", "deterministic", disabled=busy) if with_code else None,
-        button("Propose with on-device AI", "device",
+        button("Propose with on-device AI", "device", css="primary" if app.mode != "Cloud" else None,
                disabled=busy or not valid or not selected["path"]) if with_code else None,
-        button("Review fix request", "fix", id="fix-trigger", aria_haspopup="dialog",
+        button("Review fix request", "fix", css="primary" if app.mode == "Cloud" else None, id="fix-trigger", aria_haspopup="dialog",
                disabled=busy or not app.online or (with_code and not valid)),
         proposal(app), message(app.feedback), css="flow fix-panel", aria_labelledby="suggested-fix-heading")
 
@@ -474,7 +530,7 @@ def repairs(app):
 def draft_view(app):
     candidate = None
     if app.candidate:
-        keep = "Keep local draft" if app.origin == "Generated on-device" else "Keep current draft"
+        keep = "Keep local draft" if app.origin.startswith("Generated on-device") else "Keep current draft"
         candidate = element("section", heading("Cloud suggested edits", "candidate-heading", "h3", css="cloud-heading"),
             box(button(keep, "keep"), button("Accept polished draft", "accept", css="primary"),
                 css="actions review-footer"),
@@ -495,7 +551,7 @@ def draft_view(app):
             box(candidate, warning, message(status.get(app.task)),
                 element("progress", value=app.progress, max=1, aria_label="Model download")
                 if app.progress is not None else None,
-                draft_editor(app), repairs(app) if app.can_fix and app.fix_open else None, css="panel-body flow"),
+                draft_editor(app), repairs(app) if app.can_fix and app.fix_open else proposal(app) if app.repair else None, css="panel-body flow"),
             css="panel issue-panel", aria_labelledby="draft-stage-heading"), css="workspace-grid draft-workspace",
         key="draft")
 
@@ -524,7 +580,9 @@ def confirmation(review, online):
 
 
 def view(app):
-    if app.tab != "Workspace":
+    if app.intake or app.task == "context":
+        content = model_step(app)
+    elif app.tab != "Workspace":
         content = alternate(app)
     elif app.run:
         content = flow(app)

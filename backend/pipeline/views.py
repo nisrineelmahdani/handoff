@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 
-from backend.developer import TARGETS
+from backend.developer import ROOT, TARGETS
 from backend.incidents.ai import contract_id, excerpt_patch
 from backend.incidents.repairs import repair
 from backend.verification.native import eligible
@@ -112,6 +112,21 @@ def start(scenario: str, request: Request):
     if request.headers.get("accept") == "application/json":
         return snapshot(run)
     return RedirectResponse("/pipeline/" + run.id, status_code=303, headers=HEADERS)
+
+
+@router.get("/workspace/context/{scenario}")
+def fixture_context(scenario: str, request: Request):
+    """Only reviewed fixtures. Never resolve a path from a user or model."""
+    local(request)
+    target = TARGETS.get(scenario)
+    if not target:
+        raise HTTPException(404)
+    from backend.incidents.engine import redact
+    logs = (ROOT / target.path).with_name("incident.log").read_text()
+    return JSONResponse(dict(incident=redact(logs), scenario=scenario,
+                             source=dict(path=target.path, excerpt=target.original.decode()),
+                             contracts=[key for key, case in contracts().items() if case == scenario]),
+                        headers=HEADERS)
 
 
 @router.get("/workspace/recent")

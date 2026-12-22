@@ -64,6 +64,7 @@ try {
       await page.getByText("Integration unavailable in this check").waitFor();
       await click("Approve mock draft");
       await page.getByText("Simulated Greptile review").waitFor();
+      await shot("approval");
       await click("Approve local regression check");
       await page.getByText("Fixed in the local fixture").waitFor();
       await shot("final");

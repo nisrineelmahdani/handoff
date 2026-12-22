@@ -68,6 +68,12 @@ async function execute(effect:Effect, send:Send, current:()=>boolean) {
     send("pipeline",{token,result});
     return;
   }
+  if (operation === "fixture") {
+    const value = await fetch("/pipeline/"+effect.path, {cache:"no-store", signal:AbortSignal.timeout(10000)})
+      .then(r=>r.ok ? r.json() : null).catch(()=>null);
+    if (current()) send("complete",{token,value});
+    return;
+  }
   if (operation === "contracts") {
     const data = await fetch("/pipeline/contracts",{cache:"no-store",referrerPolicy:"no-referrer"})
       .then(r=>r.ok ? r.json() : {}).catch(()=>({}));

@@ -16,7 +16,7 @@ npm run build
 Open http://localhost:3000 in Chrome. Ctrl+C stops the local processes.
 
 1. Select **Load demo incident** and **Analyze incident**. Leave the four synthetic webhook lines unchanged. The desk starts a local fixture by identifier. Editing the inputs instead opens browser-local analysis and mask review.
-2. Inspect the explanation, deterministic patch and test. Compare two records before with one after. Check both controls and the executor under test evidence.
+2. Inspect the hypothesis, patch origin and native test. Compare two records before with one after. Check both controls and the executor under test evidence.
 3. Choose **Approve mock draft**. Inspect the simulated Greptile score and choose **Approve local regression check**. These actions do not publish anything. The independent worker reruns the gate with the reviewed patch and then the original defect.
 4. Confirm the resolution summary distinguishes successful local replay from repository enforcement. Try **Incidents** to resume a recent run. **More options → Resolution lab** also offers the missing-profile and checkout cases.
 
@@ -36,6 +36,7 @@ Run the following with the application running for the browser checks. Use an is
 .venv/bin/python -m pytest -q
 npm run lint
 node scripts/test-local-python.mjs
+node scripts/model-smoke.mjs
 node scripts/workspace-smoke.mjs
 node scripts/browser-smoke.mjs
 ```
@@ -69,7 +70,16 @@ does not establish branch protection or inclusion of the proposed repair.
 The observer cannot publish, dispatch or approve. Those actions use the
 signed-in workflow and require explicit authorization. No merge is automatic.
 
-Model guidance is advisory. On-device inference depends on browser support.
-Review the synthetic request before any cloud call. Missing Firebase App
-Check configuration disables sending. If inference fails or returns invalid
-output, the deterministic analysis and trusted repair remain visible.
+## Try the three inference modes
+
+Choose **AI mode** beside the repository selector. The demo uses the bundled failing source. For a new incident, paste synthetic logs, review the local masking, and choose **Done masking**. In the draft view, use **Add source code** for a repository-relative path and excerpt, or use a previously selected GitHub file. Select **Analyze** with the chosen mode. The separate local draft action remains available.
+
+- **On-device** requests Gemini Nano through Firebase's device-only path when supported. Missing or unusable output leaves a deterministic report or fixture repair.
+- **Cloud** shows the outgoing incident payload before sending it to Gemini. Check for secrets, proprietary code and identifiers that masking missed. Cancel to edit. Only **Approve and send** authorizes that payload. Production needs Firebase App Check configured at build time. Never commit configuration secrets.
+- **Hybrid** tries local inference first. If a response is missing, invalid or lacks a suitable edit for the supplied source, review the cloud request or choose **Continue locally**. Keeping a local suggestion does not make it executable.
+
+The model returns a hypothesis, next check, proposed change, test idea and optionally a complete replacement excerpt. Python builds the diff and checks redaction placeholders and Python syntax where applicable. For reviewed fixtures, only the digest of an exact matching edit can select the corresponding local contract. The worker independently reconstructs and validates the patch and runs the pinned test. If the model differs, its suggestion stays unverified and the UI identifies the deterministic repair used in QA. A model's proposed test is never run automatically.
+
+Unseen incidents can receive model proposals and source-specific patches. They need a reviewed contract for local execution. Check the proposed diff separately from the before/after evidence. Model text stays in browser memory unless you explicitly add it to a report and share it. Reloading a fixture restores recorded deterministic evidence and contract data, without replaying model calls.
+
+The model smoke test intentionally disables the device API and blocks outbound requests. To verify live inference separately, use a supported Chrome profile and an authorized Firebase project. Confirm that the model label and hypothesis appear. A fallback message or successful Docker run alone cannot demonstrate inference.

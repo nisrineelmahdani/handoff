@@ -1,5 +1,6 @@
 """One incident desk per browser worker. No I/O, credentials or implicit model calls."""
 
+import json
 from dataclasses import dataclass, field
 
 from . import ai, desk, editor, engine
@@ -136,6 +137,10 @@ class Workspace:
     disclosure: str = ""
     cloud_ready: bool = False
     refresh_budget: int = 0
+    mode: str = "On-device"
+    intake: dict | None = None
+    incoming: dict | None = None
+    insight: dict | None = None
     provider: str = "Local workspace"
     run_error: str = ""
     draft: str | None = None
@@ -252,6 +257,63 @@ class Workspace:
         self.task = task
         self.effect(operation, token=self.sequence, **payload)
 
+    def begin_case(self, case):
+        self.insight = None
+        if self.mode == "On-device" and not self.device:
+            self.start_reviewed(case, {"notice": "Gemini Nano unavailable. Using deterministic analysis and repair."})
+        else:
+            self.request("context", "fixture", case, path="workspace/context/" + case)
+
+    def start_reviewed(self, case, result):
+        self.incoming = result
+        suffix = "?contract=" + result["contract"] if result.get("accepted") else ""
+        self.fetch_run("start/" + case + suffix, {})
+        self.effect("top")
+
+    def begin_model(self, context):
+        self.intake = context
+        if self.mode == "Cloud":
+            context["review"] = True
+        elif self.device:
+            self.ask_model("device")
+        else:
+            self.model_fallback("Gemini Nano unavailable.")
+
+    def ask_model(self, operation):
+        context = self.intake
+        if not context or self.task:
+            return
+        if operation == "cloud" and not (context.get("review") and self.online and self.cloud_ready):
+            return
+        context["review"] = False
+        self.request("reason", operation, operation, instructions=ai.INCIDENT_PROMPT,
+                     payload=context["payload"], json=True)
+
+    def model_fallback(self, reason, offer=True):
+        if offer and self.mode == "Hybrid":
+            self.intake.update(review=True, notice=reason)
+            return
+        local = self.intake.get("local")
+        if local:
+            self.finish_model(dict(local, notice=reason + " Keeping the on-device suggestion."))
+        else:
+            self.finish_model({"notice": reason + " Using deterministic evidence."})
+
+    def finish_model(self, result):
+        context, self.intake = self.intake, None
+        if context.get("scenario"):
+            result["accepted"] = bool(result.get("contract") and result["contract"] in context["contracts"])
+            self.start_reviewed(context["scenario"], result)
+        else:
+            # Keep model claims outside the factual report until the user adds them.
+            plan = ai.plan(self.source.logs, self.source.notes, self.source.baseline, self.source.include)
+            self.update(plan.get("report") or plan["fallback"], "Local evidence report")
+            if result.get("hypothesis"):
+                self.fix_open = True
+                self.set_repair(result)
+            else:
+                self.error = result["notice"]
+
     def generate(self):
         plan = ai.plan(self.source.logs, self.source.notes, self.source.baseline, self.source.include)
         if plan.get("report"):
@@ -326,12 +388,47 @@ class Workspace:
         task, state = self.task, self.pending["state"]
         self.cancel_task()
         result = message.get("value")
+        if task == "context":
+            if not isinstance(result, dict) or result.get("scenario") != state:
+                self.error = "Cannot load the reviewed source. Check the local API and try again."
+                return
+            source = result["source"]
+            payload = json.dumps(dict(incident=result["incident"], source=source), indent=2)
+            self.begin_model(dict(scenario=state, source=source, payload=payload, contracts=result["contracts"]))
+            return
+        if task == "reason":
+            if not self.intake:
+                return
+            model = "Gemini Nano · On-device" if state == "device" else "gemini-3.5-flash-lite · Cloud"
+            try:
+                proposal = ai.incident_result(result, self.intake.get("source"), model)
+            except (TypeError, ValueError, RecursionError):
+                self.model_fallback(model + " unavailable or response rejected.", state == "device")
+                return
+            if (not self.intake.get("scenario") and self.context == "github" and self.github
+                    and self.intake.get("source") and proposal.get("patch")):
+                try:
+                    desk.bind_candidate(proposal, render(diagnose(self.source.logs)),
+                                        self.intake["source"], self.github)
+                except (ValueError, KeyError):
+                    self.model_fallback("Source revision unavailable.", False)
+                    return
+            if state == "device" and self.mode == "Hybrid" and self.intake.get("source"):
+                matched = (proposal.get("contract") in self.intake["contracts"]
+                           if self.intake.get("scenario") else bool(proposal.get("patch")))
+                if not matched:
+                    self.intake.update(local=proposal, review=True,
+                                       notice="Gemini Nano could not provide a patch ready for local QA.")
+                    return
+            self.finish_model(proposal)
+            return
         if task == "advisory":
             if self.run and state["identity"] == (self.run["id"], self.run["attempt"], self.run["revision"]):
                 provider = state["provider"]
                 try:
                     self.advice = ai.advisory_result(result)
-                    self.advice_status = provider + " AI · Advisory only"
+                    model = "Gemini Nano" if provider == "On-device" else "gemini-3.5-flash-lite"
+                    self.advice_status = provider + " AI · " + model + " · Advisory only"
                 except (ValueError, TypeError, RecursionError):
                     self.advice_status = provider + " AI unavailable or response rejected. Deterministic results retained."
             return
@@ -374,14 +471,15 @@ class Workspace:
         if task == "draft":
             finished = ai.finish(result, self.source.logs, self.source.notes) if result else None
             if finished:
-                self.update(finished, "Generated on-device")
+                self.update(finished, "Generated on-device · Gemini Nano")
             else:
                 self.fallback(state)
             return
         if task == "device-fix":
             try:
-                self.set_repair(desk.proposal("device", self.draft, state["source"],
-                                             self.github if self.context == "github" else None, text=result or ""))
+                fix = desk.proposal("device", self.draft, state["source"],
+                                    self.github if self.context == "github" else None, text=result or "")
+                self.set_repair(dict(fix, origin="Gemini Nano · On-device"))
             except ValueError:
                 self.device_unavailable()
             return
@@ -396,8 +494,9 @@ class Workspace:
                 self.focus("candidate-heading")
         elif task == "fix":
             try:
-                self.set_repair(desk.proposal("cloud", state["text"], state.get("source"),
-                                             state.get("github"), text=result))
+                fix = desk.proposal("cloud", state["text"], state.get("source"),
+                                    state.get("github"), text=result)
+                self.set_repair(dict(fix, origin="gemini-3.5-flash-lite · Cloud"))
             except ValueError:
                 self.error = "Gemini returned incomplete fix guidance. Your draft is unchanged."
 
@@ -420,6 +519,7 @@ class Workspace:
         self.loading = False
         result = value.get("result")
         if result is None:
+            self.incoming = None
             self.remote_panel.clear()
             self.remote_preview = None
             self.run_error = "Cannot refresh this run. Check the local API or reopen it from Incidents."
@@ -428,6 +528,7 @@ class Workspace:
             self.recent = result
             return
         if not self.run or (self.run["id"], self.run["attempt"]) != (result["id"], result["attempt"]):
+            self.insight, self.incoming = self.incoming, None
             self.advice = None
             self.advice_status = self.disclosure = self.link_number = ""
             self.refresh_budget = 0
@@ -453,7 +554,19 @@ class Workspace:
         """Apply a browser event. Invalid or late actions cannot unlock a later stage."""
         self.effects.clear()
         self.error = ""
-        if action == "ready":
+        if self.intake or self.task == "context":
+            if action == "cancel-model":
+                self.cancel_task()
+                self.intake = None
+            elif action == "local-only" and not self.task:
+                self.model_fallback("Cloud skipped.", False)
+            elif action == "consent-model":
+                self.ask_model("cloud")
+            if action not in ("complete", "progress", "online"):
+                return
+        if action == "mode" and value in ("On-device", "Cloud", "Hybrid") and not self.task:
+            self.mode = value
+        elif action == "ready":
             self.online, self.device, self.development = value["online"], value["device"], value["development"]
             self.cloud_ready = value.get("cloudReady", False)
             self.resume(value.get("resume"))
@@ -499,6 +612,7 @@ class Workspace:
         elif action == "resume":
             self.resume(value)
         elif action == "tab" and not self.task:
+            self.incoming = None
             self.tab = value
             self.lab = ""
             self.remote_panel.clear()
@@ -517,6 +631,7 @@ class Workspace:
             self.ticket += 1
             self.loading = False
             self.run = None
+            self.incoming = self.insight = None
             self.disclosure = ""
             self.remote_preview = None
             self.remote_panel.clear()
@@ -547,7 +662,10 @@ class Workspace:
         elif action == "start-case" and self.lab and not self.loading:
             if value in ("webhook", "checkout", "profile"):
                 suffix = "?contract=" + self.repair["contract"] if "contract=" in self.lab and self.contract == value else ""
-                self.fetch_run("start/" + value + suffix, {})
+                if suffix:
+                    self.fetch_run("start/" + value + suffix, {})
+                else:
+                    self.begin_case(value)
                 self.effect("top")
         elif action == "reference" and self.source.scenario:
             self.lab = "/pipeline?case=" + self.source.scenario
@@ -574,7 +692,7 @@ class Workspace:
             elif (action == "preview" and self.demo
                   and self.source.inputs == dict(logs=WEBHOOK, notes="", baseline="")):
                 if not self.loading:
-                    self.fetch_run("start/webhook", {})
+                    self.begin_case("webhook")
                     self.effect("top")
             elif action == "preview" and self.source.inputs["logs"].strip():
                 self.source.prepare()
@@ -603,6 +721,20 @@ class Workspace:
             self.focus("redaction-preview", start=start, end=start + engine.utf16_length(value["text"]))
         elif self.task:
             return
+        elif self.draft is None and action in ("path", "excerpt") and self.provider == "Local workspace":
+            self.context = "paste"
+            setattr(self, action, value)
+        elif action == "analyze-masked" and self.draft is None:
+            data = dict(incident=engine.redact(self.source.logs), notes=engine.redact(self.source.notes))
+            source = None
+            if self.code and (self.code["excerpt"] or self.code["path"]):
+                try:
+                    plan = ai.device_plan(self.source.logs, self.code["path"], self.code["excerpt"], "")
+                except ValueError:
+                    self.error = "Check the source path, excerpt size and failure evidence."
+                    return
+                data["source"] = source = plan["source"]
+            self.begin_model(dict(payload=json.dumps(data, indent=2), source=source))
         elif action == "generate":
             if self.draft is not None and self.saved != (self.source.revision, self.draft):
                 self.request("confirm", "confirm", dict(action=action),
@@ -623,7 +755,7 @@ class Workspace:
             self.review = desk.edit_review(self.review, **value)
         elif action in ("accept", "keep") and self.candidate:
             if action == "accept":
-                self.update(self.candidate["markdown"], "Polished in cloud")
+                self.update(self.candidate["markdown"], "Polished in cloud · gemini-3.5-flash-lite")
             self.candidate = None
             self.focus("cloud-trigger")
         elif self.can_fix:
