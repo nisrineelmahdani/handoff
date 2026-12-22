@@ -41,6 +41,16 @@ try {
       await page.getByText("2 records",{exact:true}).waitFor();
       await page.getByText("1 record",{exact:true}).waitFor();
       await page.getByText(/Controls passed on both runs/).waitFor();
+      const rail = page.getByRole("list", {name:"Incident progress"});
+      assert.equal(await rail.locator("li").count(), 7);
+      assert.equal(await rail.locator("li[aria-current=step]").count(), 1);
+      const incident = await page.evaluate(()=>sessionStorage.getItem("handoff.run"));
+      for (const id of ["analysis","repair","verification","run-title"]) {
+        await rail.locator('a[href="#'+id+'"]').click();
+        assert.equal(await page.evaluate(()=>location.hash), "#"+id);
+        assert(await page.locator("#"+id).isVisible());
+      }
+      assert.equal(await page.evaluate(()=>sessionStorage.getItem("handoff.run")),incident);
       await shot("verification");
       await page.reload();
       await page.getByText("Review with GitHub",{exact:true}).click();

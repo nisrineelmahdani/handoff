@@ -96,10 +96,14 @@ PROGRESS = {"RECEIVED": 1, "ANALYZED": 2, "PREPARED": 3, "VERIFIED": 4, "APPROVE
             "REVIEW": 5, "PROTECT": 6, "COMPLETE": 7}
 
 
-def progress(index, state):
+def progress(index, state, targets=None):
     def step(i, label):
         status = "Completed" if i < index else state if i == index else "Pending"
-        return element("li", element("span", label), element("small", status),
+        target = (targets or {}).get(i)
+        caption = element("span", element("b", str(i + 1), aria_hidden=True), label)
+        item = element("a" if target else "div", caption, element("small", status),
+                       href="#" + target if target else None)
+        return element("li", item,
                        aria_current="step" if i == index else None, css=status.split()[0].lower())
     return element("ol", *(step(i, label) for i, label in enumerate(STEPS)), css="rail", aria_label="Incident progress")
 
@@ -217,10 +221,10 @@ def linked_panel(app):
                            rel="noopener noreferrer") if link.get("readOnly") else None,
                    element("p", "Local approval recorded. Merge remains manual.") if link.get("decision") else None,
                    element("details", element("summary", "Review packet and test details"), *rows) if rows else None,
-                   protection,
+                   box(protection, id="protection", tabIndex=-1),
                    element("p", "Test committed and executed on this PR. Approval and merge remain separate. Enforcement unconfirmed."
                            if verification=="verified" else "Local QA passed. Remote protection unconfirmed."),
-                   box(*actions, button("Refresh GitHub evidence", "remote", "inspect", disabled=locked),css="actions"),
+                   box(*actions, button("Refresh GitHub evidence", "remote", "inspect", disabled=locked),css="actions", id="approval", tabIndex=-1),
                    css="external")
 
 
@@ -251,18 +255,21 @@ def flow(app):
         "profile": ("Profile handler", "A missing profile triggered an attribute error.",
                     "Validate the profile before reading its display name.")
     }[case]
-    sections = [progress(index, status),
-                box(element("span", ("LINKED CASE   /   " if state=="LINKED" else "LOCAL DEMO   /   ") + r["id"][:8] + "   /   Attempt " + str(r["attempt"]), css="kicker"),
+    # Navigation only exposes rendered evidence. It never sends a workflow event.
+    targets = {0: "run-title"}
+    sections = [box(element("span", ("LINKED CASE   /   " if state=="LINKED" else "LOCAL DEMO   /   ") + r["id"][:8] + "   /   Attempt " + str(r["attempt"]), css="kicker"),
                     button("Back to workspace", "back", disabled=bool(app.task)), css="spread"),
                 heading(r["title"], "run-title"),
                 element("p", "GitHub PR linked" if state=="LINKED" else r["stage"], role="status", css="state")]
     if analysis:
-        sections.append(element("section", box(element("h3", "Incident analysis"),
+        targets[1] = "analysis"
+        sections.append(element("section", box(heading("Incident analysis", "analysis", "h3"),
                         element("span", service + "  ·  " + analysis["severity"] + " severity", css="severity"), css="spread"),
                         element("p", observation), element("p", "Likely cause · " + (analysis["hypothesis"] or "Unknown")),
                         disclosure("Evidence and redacted logs", r["report"])))
     if proposal:
-        sections.append(element("section", box(element("h3", "Proposed repair"),
+        targets[2] = "repair"
+        sections.append(element("section", box(heading("Proposed repair", "repair", "h3"),
                                 element("span", "Deterministic", css="muted"), css="spread"),
                                 element("p", explanation), element("code", proposal["path"]),
                                 patch_view(proposal["diff"]), disclosure(proposal["testPath"], proposal["test"])))
@@ -274,13 +281,16 @@ def flow(app):
     if r["stale"]:
         sections.append(message("Stale evidence. Retry before relying on results.", "alert"))
     elif qa:
+        targets[3] = "verification"
         sections.append(comparison(case, qa))
     if r["review"] and not r["stale"]:
+        targets[4] = "fixture-review"
         review = r["review"]
-        sections.append(element("section", element("h3", "Simulated Greptile review"),
+        sections.append(element("section", heading("Simulated Greptile review", "fixture-review", "h3"),
                         element("p", f"Fixture score {review['score']}/5 · {review['pending']} unresolved · No live review"),
                         *(disclosure(f["path"], f["body"]) for f in review["findings"]), id="outcome" if state=="REVIEW" else None))
     if state == "COMPLETE":
+        targets[6] = "outcome"
         sections.append(element("section", element("h3", "Fixed in the local fixture"),
             element("p", "Patch verified · Regression test created and executed · Reintroduced defect rejected"),
             element("p", "No pull request or test commit created. Remote enforcement unconfirmed."),
@@ -292,19 +302,28 @@ def flow(app):
     if state == "VERIFIED" and not app.remote_preview:
         sections.append(advisory(app))
     if state in ("VERIFIED", "LINKED") and not app.disclosure:
-        sections.append(linked_panel(app))
+        panel = linked_panel(app)
+        panel["props"].update(id="github-review", tabIndex=-1)
+        targets[4] = "github-review"
+        if state == "LINKED" and index >= 5:
+            targets[5] = "approval"
+            if index == 6:
+                targets[6] = "protection"
+        sections.append(panel)
         if app.task == "linked":
             sections.append(message("Checking GitHub…"))
     if r.get("contract"):
         sections.append(disclosure("Requested patch SHA-256", r["contract"]))
     if r["controls"] and not app.remote_preview and not app.disclosure:
+        if state == "REVIEW":
+            targets[5] = "decisions"
         sections.append(box(element("span", "Local simulation only · No GitHub writes" if (state == "VERIFIED" and app.provider != "GitHub") or state == "REVIEW" else
                                     "", css="muted"),
                         *(button(name, "decide", action, css="primary" if action.startswith("approve") or action=="retry"
                                  else "quiet", disabled=app.loading or bool(app.run_error or app.task)) for action,name in r["controls"]
                           if action != "approve-draft" or app.provider != "GitHub"),
-                        css="decisions"))
-    return element("article", *sections, css="run" + (" resolved" if state == "COMPLETE" else ""))
+                        css="decisions", id="decisions", tabIndex=-1))
+    return element("article", progress(index, status, targets), *sections, css="run" + (" resolved" if state == "COMPLETE" else ""))
 
 
 def alternate(app):
