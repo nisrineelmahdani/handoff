@@ -6,6 +6,8 @@ const nextConfig: NextConfig = {
       source, destination: "http://127.0.0.1:8100" + source,
     }));
   },
+  // Revision-bound GitHub evidence requires several sequential API reads.
+  experimental: { proxyTimeout: 90_000 },
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {
