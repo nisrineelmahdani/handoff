@@ -86,17 +86,17 @@ try {
   for (const name of ["Duplicate webhook delivery", "Missing Python profile", "Checkout timeout and retry"]) {
     if (name === "Missing Python profile") await click("Verify this exact patch locally");
     else await click("Resolution lab");
-    const lab = page.frameLocator('iframe[title="Resolution lab"]');
+    const lab = page;
     const run = label => lab.getByRole("button", { name: label }).click();
     await run("Run " + name.toLowerCase());
     if (name === "Missing Python profile") await lab.getByText(/Requested patch SHA-256/).waitFor();
     await run("Approve mock draft");
-    await lab.getByText(/Mock Greptile · fixture score/).waitFor();
+    await lab.getByText(/Simulated Greptile review/).waitFor();
     await run("Approve local regression check");
     await lab.getByText("Regression protection demonstrated", { exact: true }).waitFor();
     await lab.getByText(/CI evidence · protected/).click();
     await lab.getByText(/"status": "failed"/).waitFor();
-    await click("Resolution lab");
+    await click("Back to workspace");
     assert.match(await page.locator("#issue-draft").inputValue(), /Why did the handler receive None/);
     assert.equal(page.url(), origin + "/");
     console.log(name, "· local approval and CI replay passed");

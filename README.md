@@ -1,5 +1,7 @@
 # Handoff
 
+> **Local operational development** · [Current workspace and demonstration guide](docs/operational-workspace.md). The remaining academic notes describe the frozen release.
+
 **Academic edition · v1.0.0-academic**
 
 The official demonstration runs locally on macOS or Linux. The application is frozen at [78519ab](https://github.com/nisrineelmahdani/handoff/commit/78519abac9667b64875cecc32d4bf8197baec116). This edition adds documentation only.

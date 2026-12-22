@@ -8,7 +8,10 @@ from .inspection import inspect_source
 from .repository import Repository
 from .library import Library
 
+WEBHOOK = 'Webhook delivery received event_id=evt_1 delivery_id=delivery_1\nWebhook record created event_id=evt_1 delivery_id=delivery_1 record_id=record_1\nWebhook delivery received event_id=evt_1 delivery_id=delivery_2\nWebhook record created event_id=evt_1 delivery_id=delivery_2 record_id=record_2\n'
+
 EXAMPLES = {
+    "Duplicate webhook": (WEBHOOK, ""),
     "Checkout": ("POST /api/checkout → 504\nPOST /api/checkout → 409 ORDER_ALREADY_EXISTS\n"
                  "Host: payments.internal.example\nAuthorization: Bearer demo_fake_token_123\n"
                  "Customer ID: demo_customer_8427", "Clicked Pay\nWaited for the timeout\nClicked Pay again"),
@@ -118,6 +121,17 @@ class Workspace:
     library: Library = field(default_factory=Library)
     saved: tuple | None = None
     lab: str = ""
+    tab: str = "Workspace"
+    run: dict | None = None
+    recent: list = field(default_factory=list)
+    ticket: int = 0
+    loading: bool = False
+    demo: bool = False
+    remote_preview: dict | None = None
+    remote_panel: list = field(default_factory=list)
+    panel_revision: int = -1
+    provider: str = "Local workspace"
+    run_error: str = ""
     draft: str | None = None
     draft_revision: int = -1
     version: int = 0
@@ -206,11 +220,12 @@ class Workspace:
             self.draft_revision = self.source.revision
 
     def replace(self, values, message):
+        self.demo = False
         self.source.replace(values, message)
         # A newly supplied incident must never write through to the previous draft.
         self.library.primary_id = None
         self.update(self.draft)
-        self.repository = Repository()
+        self.repository = Repository(account=self.repository.account, base=self.repository.base)
         self.github = None
         self.path = self.excerpt = ""
         self.stage = "logs"
@@ -220,6 +235,7 @@ class Workspace:
             logs, notes = EXAMPLES[value]
             self.replace(dict(logs=logs, notes=notes, baseline=""),
                          f"{value} example loaded. Preview redaction to review the masked logs.")
+            self.demo = value == "Duplicate webhook"
         else:
             self.replace(dict(logs=value["text"]), value["filename"] + " loaded. Preview redaction before drafting.")
         self.focus("preview-redaction-action")
@@ -304,6 +320,24 @@ class Workspace:
         task, state = self.task, self.pending["state"]
         self.cancel_task()
         result = message.get("value")
+        if task == "linked":
+            if not self.run or state["caseId"] != self.run["id"] or state["revision"] != self.run["revision"]:
+                return
+            if not result or "error" in result:
+                self.error = (result or {}).get("error") or "Unable to reach GitHub. Refresh before retrying."
+                self.effect("top")
+                self.remote_panel.clear()
+                self.remote_preview = None
+                return
+            response = result["data"]
+            self.remote_preview = response.get("preview")
+            if self.remote_preview:
+                self.focus("github-plan")
+            self.remote_panel = response.get("panel", [])
+            self.panel_revision = response.get("revision", -1)
+            if not self.remote_preview:
+                self.fetch_run(state["caseId"])
+            return
         if task == "repository":
             self.repository.finish(self, state, result)
             return
@@ -344,12 +378,99 @@ class Workspace:
             except ValueError:
                 self.error = "Gemini returned incomplete fix guidance. Your draft is unchanged."
 
+    def fetch_run(self, path, form=None, delay=0):
+        self.ticket += 1
+        self.loading = not delay
+        self.run_error = ""
+        self.effect("pipeline", token=self.ticket, path=path, form=form, delay=delay)
+
+    def resume(self, identifier):
+        import re
+        if isinstance(identifier, str) and re.fullmatch("[a-f0-9]{32}", identifier):
+            self.tab = "Workspace"
+            self.lab = ""
+            self.fetch_run(identifier)
+
+    def pipeline(self, value):
+        if value["token"] != self.ticket:
+            return
+        self.loading = False
+        result = value.get("result")
+        if result is None:
+            self.remote_panel.clear()
+            self.remote_preview = None
+            self.run_error = "Cannot refresh this run. Check the local API or reopen it from Incidents."
+            return
+        if isinstance(result, list):
+            self.recent = result
+            return
+        if not self.run or self.run["id"] != result["id"]:
+            self.remote_panel.clear()
+            self.remote_preview = None
+        if result["state"] != "LINKED" or result["revision"] != self.panel_revision:
+            self.remote_panel.clear()
+        changed = not self.run or self.run["state"] != result["state"]
+        self.run = result
+        if changed and result["state"] in ("VERIFIED", "REVIEW", "COMPLETE", "LINKED"):
+            self.effect("reveal", id="verification" if result["state"] == "VERIFIED" else "outcome")
+        self.effect("remember", identifier=result["id"])
+        if result["active"]:
+            self.fetch_run(result["id"], delay=250 if result["state"] in ("RECEIVED","ANALYZED") else 650)
+
     def handle(self, action, value=None):
         """Apply a browser event. Invalid or late actions cannot unlock a later stage."""
         self.effects.clear()
         self.error = ""
         if action == "ready":
             self.online, self.device, self.development = value["online"], value["device"], value["development"]
+            self.resume(value.get("resume"))
+        elif action == "discard-preview":
+            self.remote_preview = None
+        elif action == "remote" and self.run and not self.task and not self.loading and self.online:
+            if value in ("review", "inspect"):
+                body = dict(action=value)
+            elif value == "open" and self.remote_preview:
+                body = dict(action="open", proof=self.remote_preview["proof"], approve=True)
+            elif type(value) is int and 0 <= value < len(self.remote_panel):
+                body = self.remote_panel[value]["request"].copy()
+            else:
+                return
+            body.update(caseId=self.run["id"], revision=self.run["revision"])
+            self.request("linked", "github", body, body=body)
+        elif action == "pipeline" and isinstance(value, dict):
+            self.pipeline(value)
+        elif action == "resume":
+            self.resume(value)
+        elif action == "tab" and not self.task:
+            self.tab = value
+            self.lab = ""
+            self.remote_panel.clear()
+            self.remote_preview = None
+            self.run_error = ""
+            self.ticket += 1
+            self.loading = False
+            if value == "Incidents":
+                self.fetch_run("workspace/recent")
+            elif value == "Workspace" and self.run:
+                self.resume(self.run["id"])
+            self.effect("top")
+        elif action == "back" and not self.task:
+            self.ticket += 1
+            self.loading = False
+            self.run = None
+            self.remote_preview = None
+            self.remote_panel.clear()
+            self.run_error = ""
+            self.tab = "Workspace"
+            self.lab = ""
+            self.effect("remember", identifier="")
+            self.effect("top")
+        elif action == "decide" and self.run and not self.loading:
+            if value in [c[0] for c in self.run["controls"]]:
+                self.fetch_run(self.run["id"], dict(action=value, revision=self.run["revision"]))
+        elif action == "provider" and value in ("Local workspace", "GitHub"):
+            self.provider = value
+            self.context = "github" if value == "GitHub" else "logs"
         elif action == "online":
             self.online = value
             if self.online:
@@ -358,8 +479,16 @@ class Workspace:
                 self.library.loading = 0
         elif action.startswith("library-"):
             self.library.handle(self, action[8:], value)
+        elif action.startswith("repo-") and self.stage == "logs" and self.provider == "GitHub" and not self.task:
+            self.repository.handle(self, action[5:], value)
         elif action == "lab":
+            self.tab = "Workspace"
             self.lab = "" if self.lab else "/pipeline"
+        elif action == "start-case" and self.lab and not self.loading:
+            if value in ("webhook", "checkout", "profile"):
+                suffix = "?contract=" + self.repair["contract"] if "contract=" in self.lab and self.contract == value else ""
+                self.fetch_run("start/" + value + suffix, {})
+                self.effect("top")
         elif action == "reference" and self.source.scenario:
             self.lab = "/pipeline?case=" + self.source.scenario
             self.effect("top")
@@ -382,6 +511,11 @@ class Workspace:
                                  message="Replace the current logs? Your draft edits will be kept.")
                 else:
                     self.replace_file(action, value)
+            elif (action == "preview" and self.demo
+                  and self.source.inputs == dict(logs=WEBHOOK, notes="", baseline="")):
+                if not self.loading:
+                    self.fetch_run("start/webhook", {})
+                    self.effect("top")
             elif action == "preview" and self.source.inputs["logs"].strip():
                 self.source.prepare()
                 self.navigate("mask", "redaction-preview")

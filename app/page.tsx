@@ -14,7 +14,7 @@ import type { Report } from "./report-markdown";
 import { redactLogs } from "./redaction";
 
 type Node = string | null | {tag:string; props:Record<string,unknown>; children:Node[]};
-type Effect = Request & {body:object; identifier:string; record:{title:string;markdown:string}; token:number; id:string; start?:number; end?:number; message:string; contract:string};
+type Effect = Request & {path:string; form?:Record<string,string>; delay:number; body:object; identifier:string; record:{title:string;markdown:string}; token:number; id:string; start?:number; end?:number; message:string; contract:string};
 type Frame = {selected?:{markdown:string;report:Report}; tree:Node; effects:Effect[]; revision:number; version:number; draft:string; report:Report; token?:number};
 type Send = (action:string, value?:unknown) => void;
 type Field = HTMLTextAreaElement | HTMLInputElement;
@@ -47,6 +47,23 @@ function focus(effect:Effect) {
 
 async function execute(effect:Effect, send:Send, current:()=>boolean) {
   const {operation,token,contract} = effect;
+  if (operation === "remember") {
+    try {
+      if (effect.identifier) sessionStorage.setItem("handoff.run",effect.identifier);
+      else sessionStorage.removeItem("handoff.run");
+    } catch { /* Storage may be disabled. Incidents still lists saved runs. */ }
+    return;
+  }
+  if (operation === "pipeline") {
+    await new Promise(resolve=>setTimeout(resolve,effect.delay));
+    const result = await fetch("/pipeline/"+effect.path, {
+      headers:{Accept:"application/json"},cache:"no-store",referrerPolicy:"no-referrer",
+      method:effect.form ? "POST" : "GET", signal:AbortSignal.timeout(10000),
+      body:effect.form ? new URLSearchParams(effect.form) : undefined
+    }).then(r=>r.ok ? r.json() : null).catch(()=>null);
+    send("pipeline",{token,result});
+    return;
+  }
   if (operation === "contracts") {
     const data = await fetch("/pipeline/contracts",{cache:"no-store",referrerPolicy:"no-referrer"})
       .then(r=>r.ok ? r.json() : {}).catch(()=>({}));
@@ -120,11 +137,13 @@ export default function Home() {
       setTyping(old=>Object.fromEntries(Object.entries(old).filter(([,entry])=>entry.sequence>data.sequence)));
       setFrame(result);
       for (const effect of result.effects) {
-        if (effect.operation === "focus" || effect.operation === "top") continue;
+        if (effect.operation === "focus" || effect.operation === "top" || effect.operation === "reveal") continue;
         void execute(effect,send,()=>worker.current === channel && active.current === effect.token);
       }
     };
-    send("ready",{online:navigator.onLine,device:"LanguageModel" in globalThis,
+    let resume;
+    try { resume = sessionStorage.getItem("handoff.run"); } catch { /* Private mode */ }
+    send("ready",{resume,online:navigator.onLine,device:"LanguageModel" in globalThis,
       development:process.env.NODE_ENV === "development"});
     function readSelection() {
       const field = document.activeElement;
@@ -145,6 +164,9 @@ export default function Home() {
     const modal = document.querySelector<HTMLDialogElement>("dialog.cloud-review");
     if (modal && !modal.open) modal.showModal();
     for (const effect of frame?.effects ?? []) {
+      if (effect.operation === "reveal" && !document.querySelector(".run details[open]")) {
+        document.getElementById(effect.id)?.scrollIntoView({block:"center"});
+      }
       if (effect.operation === "focus") focus(effect);
       if (effect.operation === "top") window.scrollTo(0,0);
     }

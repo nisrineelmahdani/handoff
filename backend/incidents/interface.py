@@ -2,6 +2,7 @@
 
 import json
 
+from .analyst import diagnose
 from .ai import valid_path
 from .engine import utf16_length
 from .workspace import Workspace, EXAMPLES
@@ -38,27 +39,227 @@ def field(label, identifier, name, value, rows=None, **props):
 
 def header(app):
     return element("header",
-        box(box(element("brand"), element("h1", "Handoff"), css="brand"),
-            element("p", element("strong", "The Issue Desk"), " ",
-                    element("span", "From raw logs to a shareable issue."), css="tagline"), css="brand-block"),
-        box(button("Resolution lab", "lab", aria_expanded=bool(app.lab)),
-            element("span", "#BuildHybridAI", css="demo-tag"),
-            None if app.online else element("span", "Offline", css="offline-label", role="status"),
-            button("Saved drafts", "library-toggle", aria_expanded=app.library.visible, aria_controls="workspace-saved-drafts"),
-            css="header-tools"), css="workspace-header")
+        box(element("brand"), element("h1", "Handoff"), css="brand"),
+        element("nav", *(button(name, "tab", name, disabled=bool(app.task), aria_current="page" if app.tab == name else None)
+                         for name in ("Workspace", "Incidents", "Settings")), aria_label="Main"),
+        element("span", "Local session" if app.online else "Offline", css="session" if app.online else "session offline"), css="workspace-header")
 
 
-def navigation(app):
-    stages = [("logs", "Add logs", True), ("mask", "Review & mask", bool(app.source.preview)),
-              ("draft", "Draft report", app.source.accepted)]
-    current = next(i for i, item in enumerate(stages) if item[0] == app.stage)
-    items = []
-    for i, (key, title, enabled) in enumerate(stages):
-        badge = element("span", "✓" if i < current else str(i+1), css="step-number", aria_hidden=True)
-        items.append(element("li", element("button", badge, title, action="navigate", argument=key,
-                                           disabled=not enabled or current == i, type="button"),
-                             aria_current="step" if i == current else None))
-    return element("nav", element("ol", *items), css="workflow", aria_label="Report workflow")
+def inputs(app):
+    source = app.source
+    data = source.inputs
+    selector = element("select", *(element("option", s, value=s) for s in ("Local workspace", "GitHub")),
+                       bind="provider", value=app.provider, aria_label="Repository")
+    return element("section",
+        element("p", "INCIDENT WORKSPACE", css="kicker"),
+        heading("What went wrong?", "logs-stage-heading"),
+        element("p", "Paste a failing request, a stack trace or a few lines of logs.", css="intro"),
+        box(box(element("label", "Incident logs", htmlFor="logs"),
+                element("span", "Processed in this browser", css="privacy"), css="spread"),
+            element("textarea", id="logs", rows=8, spellCheck=False, placeholder="Paste logs here…",
+                    bind="logs", value=data["logs"], disabled=app.loading),
+            element("file"), css="composer"),
+        box(box(element("span", "Repository"), selector, css="repo-select"),
+            button("Starting…" if app.loading else "Analyze incident", "preview", css="primary",
+                   id="preview-redaction-action", disabled=app.loading or not data["logs"].strip()), css="spread submit"),
+        message("Reviewed webhook fixture · Runs locally before any GitHub action." if app.demo
+                else source.status),
+        box(button("Load demo incident", "sample", "Duplicate webhook", disabled=app.loading),
+            element("details", element("summary", "More options"),
+                    box(*(button(label, "sample", label) for label in EXAMPLES if label != "Duplicate webhook"),
+                        button("Resolution lab", "lab"), css="actions"),
+                    box(*field("Reproduction notes", "notes", "notes", data["notes"], 3),
+                        *field("Baseline logs", "baseline-logs", "baseline", data["baseline"], 3), css="field")),
+            css="extras"),
+        repository_controls(app) if app.provider == "GitHub" else None, css="intake")
+
+
+def disclosure(title, content):
+    return element("details", element("summary", title), element("pre", content, tabIndex=0))
+
+
+def patch_view(diff):
+    import re
+    lines = []
+    for line in diff.splitlines():
+        style = "meta" if line.startswith(("+++", "---", "@@")) else (
+            "plus" if line.startswith("+") else "minus" if line.startswith("-") else "")
+        tokens = re.split(r"\b(const|return|if|def|function|export|None|let|new)\b", line)
+        lines.append(element("span", *(element("b", word) if i % 2 else word for i, word in enumerate(tokens)),
+                             css=style))
+    return element("details", element("summary", "Inspect complete patch"),
+                   element("pre", *lines, css="code-diff", tabIndex=0))
+
+
+STEPS = ("Incident", "Analyze", "Repair", "Verify", "Review", "Approve", "Protect")
+PROGRESS = {"RECEIVED": 1, "ANALYZED": 2, "PREPARED": 3, "VERIFIED": 4, "APPROVED": 4,
+            "REVIEW": 5, "PROTECT": 6, "COMPLETE": 7}
+
+
+def progress(index, state):
+    def step(i, label):
+        status = "Completed" if i < index else state if i == index else "Pending"
+        return element("li", element("span", label), element("small", status),
+                       aria_current="step" if i == index else None, css=status.split()[0].lower())
+    return element("ol", *(step(i, label) for i, label in enumerate(STEPS)), css="rail", aria_label="Incident progress")
+
+
+def comparison(case, qa):
+    def result(side, label):
+        row = qa.get(side) or {}
+        passed = row.get("pass") is True and row.get("controls") is True
+        reproduced = row.get("reproduced") is True and row.get("controls") is True
+        value = row.get("observed", "No result")
+        if case == "webhook" and "records" in row:
+            value = str(row["records"]) + (" record" if row["records"] == 1 else " records")
+        elif passed:
+            value = "HTTP 400" if case == "profile" else "HTTP 200"
+        return box(element("small", label), element("strong", str(value)),
+                   element("p", "Regression reproduced" if reproduced else "Regression test passed" if passed
+                           else "Inconclusive"), css="metric " + ("good" if passed else "bad" if reproduced else ""))
+    controls = all((qa.get(k) or {}).get("controls") is True for k in ("before", "after"))
+    return element("section", box(heading("Regression verification", "verification"),
+                                  element("span", qa["status"], css="result-" + qa["status"]), css="spread"),
+                   box(result("before", "BEFORE"), result("after", "AFTER"), css="compare"),
+                   element("p", ("Controls passed on both runs" if controls else "Controls unconfirmed") + "  ·  " +
+                           ("Docker isolation" if qa.get("executor") == "docker" else
+                            "Native execution" if qa.get("executor") == "native" else "Executor unavailable")),
+                   disclosure("Test evidence and execution details", json.dumps(qa, indent=2)), css="verification")
+
+
+def linked_panel(app):
+    run, preview = app.run, app.remote_preview
+    link = run.get("remote")
+    locked = bool(app.task or app.loading or app.run_error or not app.online)
+    if preview:
+        return box(heading("Review GitHub draft", "github-plan"),
+                   element("p", preview["repository"] + " · " + preview["base"] + " · " + preview["sha"][:10]),
+                   element("pre", preview["description"]), patch_view(preview["diff"]),
+                   box(button("Cancel", "discard-preview", disabled=locked),
+                       button("Approve and create draft PR", "remote", "open", css="primary", disabled=locked),
+                       css="actions"), css="flow")
+    if not link:
+        return element("details", element("summary", "Review with GitHub"),
+                       element("p", "Check the installed repository against this fixture and prepare a preview. No write until approval."),
+                       element("a", "Sign in with GitHub", href="/api/github/auth?start=1", target="_blank",
+                               rel="noopener noreferrer"),
+                       button("Prepare GitHub draft", "remote", "review", disabled=locked, css="primary" if app.provider == "GitHub" else "quiet"), open=app.provider=="GitHub")
+    rows = []
+    if link.get("head"):
+        rows.append(element("p", "Last checked · " + link["head"][:10] + " · Verify Fix " + link["verification"]))
+    if link.get("decision"):
+        rows.append(element("p", "Local approval recorded for " + link["decision"]["head"][:10] + ". Merge remains manual."))
+    for i, row in enumerate(app.remote_panel):
+        if row.get("text"):
+            rows.append(element("p", row["text"]))
+        if row.get("body"):
+            rows.append(disclosure(row.get("title") or row.get("details") or "Details", row["body"]))
+        if row.get("request") and row["request"]["action"] != "correction":
+            rows.append(button(row["label"], "remote", i, disabled=locked,
+                               css="primary" if row["request"]["action"] == "approve-final" else "quiet"))
+    return element("section", heading("GitHub · External evidence", "outcome", "h3"),
+                   element("a", "Open PR #" + str(link["number"]), href=link["url"], target="_blank",
+                           rel="noopener noreferrer"),
+                   message("Review findings need another iteration." if link.get("pending") else None),
+                   message("Refresh to recheck the remote head and review." if not app.remote_panel else None),
+                   *rows, button("Refresh GitHub evidence", "remote", "inspect", disabled=locked),
+                   element("p", "Local QA passed. Last recorded check · " +
+                           ("Remote test committed and verified." if link.get("verification") == "verified" else
+                            "Remote test status unconfirmed.") + " Merge and enforcement unconfirmed."))
+
+
+def flow(app):
+    r = app.run
+    state, case = r["state"], r["scenario"]
+    index = PROGRESS.get(state, 0)
+    if state == "LINKED":
+        remote = r["remote"]
+        index = (4 if not app.remote_panel else 6 if remote.get("decision") else 5 if remote.get("review") == "reviewed"
+                 and not remote.get("pending") and remote.get("verification") == "verified" else 4)
+    elif state not in PROGRESS:
+        index = 1 if not r["analysis"] else 2 if not r["proposal"] else 3 if not r["review"] else 5
+    if r["active"]:
+        status = "Running" if r["running"] else "Pending"
+    else:
+        status = "Failed" if state == "FAILED" else "Needs attention"
+    if app.run_error:
+        status = "Needs attention"
+    analysis, proposal, qa = r["analysis"], r["proposal"], r["verification"]
+    service, observation, explanation = {
+        "webhook": ("Webhook handler", "One event was delivered twice and created two records.",
+                    "Reuse the existing record when an event ID is delivered again."),
+        "checkout": ("Checkout", "A retry returned a conflict after a timeout.",
+                     "Return the persisted order when the checkout key is reused."),
+        "profile": ("Profile handler", "A missing profile triggered an attribute error.",
+                    "Validate the profile before reading its display name.")
+    }[case]
+    sections = [progress(index, status),
+                box(element("span", ("LINKED CASE   /   " if state=="LINKED" else "LOCAL DEMO   /   ") + r["id"][:8] + "   /   Attempt " + str(r["attempt"]), css="kicker"),
+                    button("Back to workspace", "back", disabled=bool(app.task)), css="spread"),
+                heading(r["title"], "run-title"),
+                element("p", r["stage"], role="status", css="state")]
+    if analysis:
+        sections.append(element("section", box(element("h3", "Incident analysis"),
+                        element("span", service + "  ·  " + analysis["severity"] + " severity", css="severity"), css="spread"),
+                        element("p", observation), element("p", "Hypothesis · " + (analysis["hypothesis"] or "Unknown")),
+                        disclosure("Evidence and redacted logs", r["report"])))
+    if proposal:
+        sections.append(element("section", box(element("h3", "Proposed repair"),
+                                element("span", "Deterministic", css="muted"), css="spread"),
+                                element("p", explanation), element("code", proposal["path"]),
+                                patch_view(proposal["diff"]), disclosure(proposal["testPath"], proposal["test"])))
+    if r["active"]:
+        next_step = {"RECEIVED": "Analyzing the local fixture", "ANALYZED": "Preparing the repair and test",
+                     "PREPARED": "Testing the original and repaired handlers",
+                     "APPROVED": "Processing simulated review", "PROTECT": "Replaying the regression gate"}
+        sections.append(message(next_step[state] if r["running"] else "Queued · Waiting for the local worker"))
+    if r["stale"]:
+        sections.append(message("Stale evidence. Retry before relying on results.", "alert"))
+    elif qa:
+        sections.append(comparison(case, qa))
+    if r["review"] and not r["stale"]:
+        review = r["review"]
+        sections.append(element("section", element("h3", "Simulated Greptile review"),
+                        element("p", f"Fixture score {review['score']}/5 · {review['pending']} unresolved · No live review"),
+                        *(disclosure(f["path"], f["body"]) for f in review["findings"]), id="outcome" if state=="REVIEW" else None))
+    if state == "COMPLETE":
+        sections.append(element("section", element("h3", "Fixed in the local fixture"),
+            element("p", "Patch verified · Regression test created and executed · Reintroduced defect rejected"),
+            element("p", "No pull request or test commit created. Remote enforcement unconfirmed."),
+            disclosure("CI evidence · protected and deliberately regressed copies", json.dumps(r["protection"], indent=2)),
+            css="resolution", id="outcome"))
+    sections.extend([element("p", r["risk"], css="muted"),
+        disclosure("Attempt history", "\n".join(e["at"][:19] + " UTC · " + e["reason"] for e in r["history"]))])
+    if r.get("attempts"):
+        sections.append(disclosure("Previous attempts · historical only", json.dumps(r["attempts"], indent=2)))
+    if state in ("VERIFIED", "LINKED"):
+        sections.append(linked_panel(app))
+        if app.task == "linked":
+            sections.append(message("Checking GitHub…"))
+    if r.get("contract"):
+        sections.append(disclosure("Requested patch SHA-256", r["contract"]))
+    if r["controls"] and not app.remote_preview:
+        sections.append(box(element("span", "Local simulation only · No GitHub writes" if (state == "VERIFIED" and app.provider != "GitHub") or state == "REVIEW" else
+                                    "", css="muted"),
+                        *(button(name, "decide", action, css="primary" if action.startswith("approve") or action=="retry"
+                                 else "quiet", disabled=app.loading or bool(app.run_error or app.task)) for action,name in r["controls"]
+                          if action != "approve-draft" or app.provider != "GitHub"),
+                        css="decisions"))
+    return element("article", *sections, css="run" + (" resolved" if state == "COMPLETE" else ""))
+
+
+def alternate(app):
+    if app.tab == "Settings":
+        return box(heading("Settings", "settings"),
+            element("p", "Raw logs stay in this tab. Only reviewed text can be shared. Unsaved edits clear on reload."),
+            element("p", "Device API detected · Model availability checked on use" if app.device else "On-device API unavailable"),
+            element("p", "Only reviewed fixtures can run. Local execution details appear with each result."),
+            button("Resolution lab", "lab"), element("diagnostics") if app.development else None, css="preferences flow")
+    return box(heading("Incidents", "incidents"), message("Loading…" if app.loading else None),
+               *(button(f"{case.title()} · {state} · {identifier[:8]}", "resume", identifier)
+                 for identifier,state,case in app.recent),
+               message("No recent local runs." if not app.loading and not app.recent else None),
+               button("Saved drafts", "library-toggle"), css="preferences flow")
 
 
 def stage_card(key, title, subtitle, icon, *children):
@@ -70,25 +271,6 @@ def stage_card(key, title, subtitle, icon, *children):
         css="panel stage-card", aria_labelledby=identifier, key=key)
 
 
-def inputs(source):
-    data = source.inputs
-    examples = element("details", element("summary", "Try an example", css="text-action"),
-                       box(*(button(label, "sample", label) for label in EXAMPLES), css="disclosure-options"),
-                       css="disclosure example-menu")
-    return stage_card("logs", "Add logs", "Turn a failing run into a clear issue report.", "›_",
-        box(element("label", "Developer logs", htmlFor="logs"), examples, css="input-heading"),
-        element("textarea", id="logs", css="log-input", rows=8, placeholder="Paste request logs here…",
-                bind="logs", value=data["logs"]),
-        element("file"),
-        element("details", element("summary", "Add context"),
-                box(*field("Reproduction notes", "notes", "notes", data["notes"], 3,
-                           placeholder="Enter one action per line."),
-                    *field("Baseline logs", "baseline-logs", "baseline", data["baseline"], 3,
-                           placeholder="Paste logs from a working run."), css="field"), css="context-panel"),
-        box(message(source.status), button("Preview redaction →", "preview", css="primary",
-            id="preview-redaction-action", disabled=not data["logs"].strip()), css="stage-footer"))
-
-
 def masking(source):
     preview = source.preview
     comparison = None
@@ -98,7 +280,14 @@ def masking(source):
             element("label", element("input", type="checkbox", checked=source.include, bind="comparison"),
                     " Include comparison in local draft", css="comparison-option"),
             css="flow baseline-comparison", aria_labelledby="comparison-heading")
+    analysis = diagnose(source.logs)
+    summary = analysis["confirmed"]
     return stage_card("mask", "Review & mask", "Check what will go into your draft.", "▧",
+        box(element("h3", analysis["category"].title() + " · " + analysis["severity"] + " severity"),
+            element("p", "Observed · " + (summary[0]["message"][:250] if summary else "No confirmed error signal")),
+            element("p", "Service · " + (", ".join(analysis["components"][:3]) or "Unknown")),
+            element("p", "Hypothesis · " + (analysis["hypothesis"] or "More evidence needed.")), css="flow compact"),
+        disclosure("Local evidence and provisional diagnosis", source.analysis),
         element("section",
             box(element("h3", element("label", "Redaction preview", htmlFor="redaction-preview"), id="preview-heading"),
                 element("span", f"Manual masks: {preview['maskCount']}", css="mask-count"), css="preview-heading"),
@@ -257,17 +446,31 @@ def confirmation(review, online):
 
 
 def view(app):
-    page = {"logs": inputs, "mask": masking}.get(app.stage)
+    if app.tab != "Workspace":
+        content = alternate(app)
+    elif app.run:
+        content = flow(app)
+    elif app.lab:
+        names = {"webhook":"duplicate webhook delivery", "profile":"missing Python profile",
+                 "checkout":"checkout timeout and retry"}
+        content = box(heading("Resolution lab", "lab-heading"),
+                      element("p", "Reviewed fixtures only. Your logs stay in this tab."),
+                      *(button("Run " + name, "start-case", key, disabled=app.loading) for key,name in names.items()
+                        if "?case=" not in app.lab or "?case=" + key in app.lab),
+                      button("Back to workspace", "back"), css="preferences flow")
+    elif app.stage == "logs":
+        content = inputs(app)
+    else:
+        content = box(progress(1 if app.stage == "mask" else 2 if not app.repair else 3,
+                               "Running" if app.task else "Needs attention"),
+                      masking(app.source) if app.stage == "mask" else draft_view(app))
     return element("main", header(app),
-        element("section", element("p", "Reference fixtures only · your logs and patches stay in the desk. "
-                "GitHub and Greptile are simulated here."),
-                element("iframe", title="Resolution lab", src=app.lab, key=app.lab, referrerPolicy="no-referrer",
-                        style=dict(width="100%", height="65vh", border="1px solid #e1ddd5", borderRadius=14)),
-                css="flow compact", aria_label="Local verification") if app.lab else None,
-        navigation(app), message(app.error, "alert"),
-        page(app.source) if page else draft_view(app),
-        box(library_view(app) if app.library.visible else None, id="workspace-saved-drafts", hidden=not app.library.visible),
-        element("diagnostics") if app.development else None,
+        message(app.error or app.run_error, "alert"),
+        button("Refresh run", "resume", app.run["id"]) if app.run_error and app.run else None,
+        content,
+        button("Resolution lab", "lab") if app.tab == "Workspace" and not app.lab and not app.run
+                and app.stage == "draft" else None,
+        box(library_view(app) if app.library.visible else None, id="workspace-saved-drafts", hidden=not app.library.visible or app.tab != "Incidents"),
         confirmation(app.review, app.online) if app.review else None, css="workspace")
 
 
@@ -337,6 +540,8 @@ def repository_controls(app):
     rows = []
     for index, row in enumerate(repo.panel):
         body = element("pre", row["body"], css="source-preview") if row.get("body") else None
+        if row.get("title") and body:
+            body = element("details", element("summary", "Inspect details"), body)
         if row.get("details"):
             body = element("details", element("summary", row["details"]), body)
         correction = row.get("request", {}).get("action") == "correction"
