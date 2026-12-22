@@ -311,13 +311,14 @@ def flow(app):
         matched = bool(model and insight.get("accepted") and
                        contract_id(proposal["patch"]) == insight.get("contract"))
         sections.append(element("section", box(heading("Proposed repair", "repair", "h3"),
-                                element("span", model if matched else "Deterministic", css="muted"), css="spread"),
-                                element("p", insight["change"] if matched else explanation),
-                                element("details", element("summary", "AI suggestion · unverified"),
-                                        element("p", insight["change"]),
-                                        element("p", "No matching reviewed patch. Only the deterministic repair enters QA."),
-                                        element("pre", insight["patch"]) if insight.get("patch") else None)
-                                if model and not matched else None,
+                                element("span", model or "Deterministic", css="muted"), css="spread"),
+                                element("p", insight["change"] if model else explanation),
+                                box(element("p", "AI suggestion · unverified"),
+                                    disclosure("Inspect AI patch", insight["patch"]) if insight.get("patch") else
+                                    element("p", "No usable code change was returned."),
+                                    element("h4", "Deterministic repair for QA"),
+                                    element("p", "Only the reviewed repair below enters regression testing."),
+                                    element("p", explanation)) if model and not matched else None,
                                 disclosure("AI test idea · unverified", insight["test"]) if model else None,
                                 element("code", proposal["path"]),
                                 patch_view(proposal["diff"]), disclosure(proposal["testPath"], proposal["test"])))

@@ -74,7 +74,7 @@ signed-in workflow and require explicit authorization. No merge is automatic.
 
 Choose **AI mode** beside the repository selector. The demo uses the bundled failing source. For a new incident, paste synthetic logs, review the local masking, and choose **Done masking**. In the draft view, use **Add source code** for a repository-relative path and excerpt, or use a previously selected GitHub file. Select **Analyze** with the chosen mode. The separate local draft action remains available.
 
-- **On-device** requests Gemini Nano through Firebase's device-only path when supported. Missing or unusable output leaves a deterministic report or fixture repair.
+- **On-device** uses Chrome's native Prompt API with English text inputs and outputs. Python supplies the response schema for structured requests and validates the result. A failed local request never switches to Firebase automatically.
 - **Cloud** shows the outgoing incident payload before sending it to Gemini. Check for secrets, proprietary code and identifiers that masking missed. Cancel to edit. Only **Approve and send** authorizes that payload. Production needs Firebase App Check configured at build time. Never commit configuration secrets.
 - **Hybrid** tries local inference first. If a response is missing, invalid or lacks a suitable edit for the supplied source, review the cloud request or choose **Continue locally**. Keeping a local suggestion does not make it executable.
 
@@ -83,3 +83,9 @@ The model returns a hypothesis, next check, proposed change, test idea and optio
 Unseen incidents can receive model proposals and source-specific patches. They need a reviewed contract for local execution. Check the proposed diff separately from the before/after evidence. Model text stays in browser memory unless you explicitly add it to a report and share it. Reloading a fixture restores recorded deterministic evidence and contract data, without replaying model calls.
 
 The model smoke test intentionally disables the device API and blocks outbound requests. To verify live inference separately, use a supported Chrome profile and an authorized Firebase project. Confirm that the model label and hypothesis appear. A fallback message or successful Docker run alone cannot demonstrate inference.
+
+### Check local inference in a regular Chrome profile
+
+After rebuilding and restarting the production server, use a fresh workspace in the Chrome profile with Gemini Nano installed. Select **On-device**, then **Load demo incident** and **Analyze incident**. Look for **AI hypothesis** and **Gemini Nano · On-device**. If **Inspect AI patch** appears, compare its proposed edit with the deterministic patch that actually entered QA. An unverified suggestion is a successful inference with no matching reviewed contract. Under **AI second opinion**, **Analyze on device** makes another independent local request.
+
+Chrome availability only establishes model readiness. The UI distinguishes an absent API, an availability check error, model unavailability, download or initialization problems, inference errors, empty replies, JSON parsing errors and Python validation failures. Local responses stay in browser memory. Reloading a run restores verified evidence without repeating inference.

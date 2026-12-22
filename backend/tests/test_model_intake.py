@@ -130,3 +130,36 @@ def test_invalid_response_cannot_claim_verification(client):
     reply(desk, '{"status":"verified","score":5}')
     assert "rejected" in desk.incoming["notice"]
     assert desk.effects[0]["path"] == "start/webhook" and not desk.run
+
+
+@pytest.mark.parametrize("phase,detail", [
+    ("missing", "Prompt API is missing"),
+    ("availability", "check model availability"),
+    ("unavailable", "reports the model unavailable"),
+    ("initialization", "initialization failed"),
+    ("download", "download did not finish"),
+    ("inference", "Inference failed"),
+    ("empty", "empty response"),
+])
+def test_nano_failure_stage_survives_adapter_boundary(client, phase, detail):
+    desk = intake()
+    reply(desk, context(client))
+    desk.handle("complete", dict(token=desk.pending["id"], failure=phase))
+    assert detail in desk.incoming["notice"]
+    assert desk.effects[0]["path"] == "start/webhook"
+    assert "contract" not in desk.incoming
+
+
+@pytest.mark.parametrize("response,detail", [
+    ("not JSON", "JSON could not be parsed"),
+    ('{"hypothesis":"incomplete"}', "Python rejected"),
+])
+def test_nano_response_failure_does_not_claim_model_unavailable(client, response, detail):
+    desk = intake()
+    reply(desk, context(client))
+    schema = desk.effects[0]["schema"]
+    assert set(schema["required"]) == {"hypothesis", "verify", "change", "test", "replacement"}
+    reply(desk, response)
+    assert detail in desk.incoming["notice"]
+    assert "unavailable" not in desk.incoming["notice"]
+    assert desk.effects[0]["form"] == {}

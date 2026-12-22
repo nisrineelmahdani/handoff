@@ -99,9 +99,9 @@ async function execute(effect:Effect, send:Send, current:()=>boolean) {
     return;
   }
   if (!["confirm","device","cloud"].includes(operation)) return;
-  const value = operation === "confirm" ? window.confirm(effect.message)
-    : await infer(effect,current,value=>send("progress",{token,value})).catch(()=>null);
-  if (current()) send("complete",{token,value});
+  const result = operation === "confirm" ? {value:window.confirm(effect.message)}
+    : await infer(effect,current,value=>send("progress",{token,value}));
+  if (current()) send("complete",{token,...result});
 }
 
 function EmergencyPreview() {

@@ -260,7 +260,7 @@ class Workspace:
     def begin_case(self, case):
         self.insight = None
         if self.mode == "On-device" and not self.device:
-            self.start_reviewed(case, {"notice": "Gemini Nano unavailable. Using deterministic analysis and repair."})
+            self.start_reviewed(case, {"notice": "Chrome Prompt API missing in this browser. Using deterministic analysis and repair."})
         else:
             self.request("context", "fixture", case, path="workspace/context/" + case)
 
@@ -277,7 +277,7 @@ class Workspace:
         elif self.device:
             self.ask_model("device")
         else:
-            self.model_fallback("Gemini Nano unavailable.")
+            self.model_fallback("Chrome Prompt API missing in this browser.")
 
     def ask_model(self, operation):
         context = self.intake
@@ -287,7 +287,7 @@ class Workspace:
             return
         context["review"] = False
         self.request("reason", operation, operation, instructions=ai.INCIDENT_PROMPT,
-                     payload=context["payload"], json=True)
+                     payload=context["payload"], json=True, schema=ai.response_schema(source=bool(context.get("source"))))
 
     def model_fallback(self, reason, offer=True):
         if offer and self.mode == "Hybrid":
@@ -355,7 +355,8 @@ class Workspace:
                 if not self.device:
                     raise ValueError()
                 plan = ai.device_plan(**args, report=self.draft)
-                self.request("device-fix", "device", plan, instructions=plan["instructions"], payload=plan["payload"])
+                self.request("device-fix", "device", plan, schema=ai.response_schema(hypothesis=False, source=True),
+                             instructions=plan["instructions"], payload=plan["payload"])
             except ValueError:
                 self.device_unavailable()
 
@@ -388,6 +389,7 @@ class Workspace:
         task, state = self.task, self.pending["state"]
         self.cancel_task()
         result = message.get("value")
+        failure = message.get("failure")
         if task == "context":
             if not isinstance(result, dict) or result.get("scenario") != state:
                 self.error = "Cannot load the reviewed source. Check the local API and try again."
@@ -400,10 +402,14 @@ class Workspace:
             if not self.intake:
                 return
             model = "Gemini Nano · On-device" if state == "device" else "gemini-3.5-flash-lite · Cloud"
+            if failure or not result:
+                self.model_fallback(model + " · " + ai.failure_reason(failure), state == "device")
+                return
             try:
                 proposal = ai.incident_result(result, self.intake.get("source"), model)
-            except (TypeError, ValueError, RecursionError):
-                self.model_fallback(model + " unavailable or response rejected.", state == "device")
+            except (TypeError, ValueError, RecursionError) as exc:
+                reason = "parse" if isinstance(exc, json.JSONDecodeError) else "validation"
+                self.model_fallback(model + " · " + ai.failure_reason(reason), state == "device")
                 return
             if (not self.intake.get("scenario") and self.context == "github" and self.github
                     and self.intake.get("source") and proposal.get("patch")):
@@ -429,8 +435,9 @@ class Workspace:
                     self.advice = ai.advisory_result(result)
                     model = "Gemini Nano" if provider == "On-device" else "gemini-3.5-flash-lite"
                     self.advice_status = provider + " AI · " + model + " · Advisory only"
-                except (ValueError, TypeError, RecursionError):
-                    self.advice_status = provider + " AI unavailable or response rejected. Deterministic results retained."
+                except (ValueError, TypeError, RecursionError) as exc:
+                    reason = ("parse" if isinstance(exc, json.JSONDecodeError) else "validation") if result else failure
+                    self.advice_status = provider + " AI · " + ai.failure_reason(reason) + " Existing evidence retained."
             return
         if task == "linked":
             if not self.run or state["caseId"] != self.run["id"] or state["revision"] != self.run["revision"]:
@@ -474,17 +481,19 @@ class Workspace:
                 self.update(finished, "Generated on-device · Gemini Nano")
             else:
                 self.fallback(state)
+                self.error = ai.failure_reason(failure if not result else "validation")
             return
         if task == "device-fix":
             try:
                 fix = desk.proposal("device", self.draft, state["source"],
                                     self.github if self.context == "github" else None, text=result or "")
                 self.set_repair(dict(fix, origin="Gemini Nano · On-device"))
-            except ValueError:
-                self.device_unavailable()
+            except (ValueError, RecursionError) as exc:
+                reason = ("parse" if isinstance(exc, json.JSONDecodeError) else "validation") if result else failure
+                self.feedback = ai.failure_reason(reason) + " No cloud request was made."
             return
         if not result:
-            self.error = "Cloud response unavailable. Your draft is unchanged."
+            self.error = ai.failure_reason(failure) + " Your draft is unchanged."
         elif task == "polish":
             proposal = editor.review(result, state["text"], bool(self.source.notes))
             if not proposal["markdown"].strip():
@@ -497,8 +506,9 @@ class Workspace:
                 fix = desk.proposal("cloud", state["text"], state.get("source"),
                                     state.get("github"), text=result)
                 self.set_repair(dict(fix, origin="gemini-3.5-flash-lite · Cloud"))
-            except ValueError:
-                self.error = "Gemini returned incomplete fix guidance. Your draft is unchanged."
+            except (ValueError, RecursionError) as exc:
+                reason = "parse" if isinstance(exc, json.JSONDecodeError) else "validation"
+                self.error = ai.failure_reason(reason) + " Your draft is unchanged."
 
     def fetch_run(self, path, form=None, delay=0):
         self.ticket += 1
@@ -588,7 +598,7 @@ class Workspace:
             self.advice = None
             identity = self.run["id"], self.run["attempt"], self.run["revision"]
             self.request("advisory", value, dict(identity=identity, provider="On-device" if value=="device" else "Cloud"),
-                         instructions=ai.ADVISORY, payload=payload, json=True)
+                         instructions=ai.ADVISORY, payload=payload, json=True, schema=ai.response_schema())
         elif action == "discard-preview":
             self.remote_preview = None
         elif action == "remote" and self.run and not self.task and not self.loading and self.online:

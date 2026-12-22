@@ -1,4 +1,3 @@
-import { initializeApp } from "firebase/app";
 import {
   CustomProvider,
   getToken,
@@ -61,21 +60,6 @@ async function getCloudModel(systemInstruction?: string, json = false) {
   });
 }
 
-function getOnDeviceAI() {
-  // Keep cloud AI's cached App Check binding independent of local inference.
-  const app = initializeApp(firebaseApp.options, "handoff-on-device");
-  return getAI(app, { backend: new GoogleAIBackend() });
-}
-
-function deviceModel(instructions: string) {
-  return getGenerativeModel(getOnDeviceAI(), {
-    mode: InferenceMode.ONLY_ON_DEVICE,
-    onDeviceParams: {createOptions: {
-      initialPrompts: [{role:"system", content:[{type:"text", value:instructions}]}],
-    }},
-  });
-}
-
 export async function testCloudAI() {
   try {
     const model = await getCloudModel();
@@ -88,32 +72,73 @@ export async function testCloudAI() {
   }
 }
 
-export async function testLocalAI() {
+export type Request = {
+  operation: string; instructions: string; payload: string; json?: boolean;
+  schema?: Record<string,unknown>;
+};
+
+type LocalSession = {
+  prompt(text:string, options?:{responseConstraint:Record<string,unknown>}):Promise<string>;
+  destroy():void;
+};
+type TextOptions = {expectedInputs:TextSpec[]; expectedOutputs:TextSpec[]};
+type TextSpec = {type:"text"; languages:string[]};
+type PromptAPI = {
+  availability(options:TextOptions):Promise<string>;
+  create(options:TextOptions & {
+    initialPrompts:{role:"system";content:string}[];
+    monitor:(monitor:{addEventListener:(type:"downloadprogress",cb:(e:{loaded:number})=>void)=>void})=>void;
+  }):Promise<LocalSession>;
+};
+
+async function localInference(request:Request,current:()=>boolean,progress:(n:number)=>void) {
+  const api = (globalThis as typeof globalThis & {LanguageModel?:PromptAPI}).LanguageModel;
+  if (!api) return {failure:"missing"};
+  const text:TextSpec = {type:"text",languages:["en"]};
+  const options = {expectedInputs:[text],expectedOutputs:[text]};
+  let phase = "availability";
+  let session:LocalSession|undefined;
   try {
-    const model = getGenerativeModel(getOnDeviceAI(), {
-      mode: InferenceMode.ONLY_ON_DEVICE,
+    const status = await api.availability(options);
+    if (status==="unavailable") return {failure:"unavailable"};
+    if (!current()) return {};
+    phase = status==="available" ? "initialization" : "download";
+    session = await api.create({...options,
+      initialPrompts:[{role:"system",content:request.instructions}],
+      monitor:monitor=>monitor.addEventListener("downloadprogress",e=>{if(current())progress(e.loaded);}),
     });
-
-    await model.initializeDeviceModel();
-    const result = await model.generateContent(testPrompt);
-
-    console.log("Inference source:", result.response.inferenceSource);
-    console.log("Model reply:", result.response.text());
-  } catch (error) {
-    console.error("Local AI test failed", error);
+    if (!current()) return {};
+    phase = "inference";
+    const value = await session.prompt(request.payload,
+      request.schema ? {responseConstraint:request.schema} : undefined);
+    return value?.trim() ? {value} : {failure:"empty"};
+  } catch {
+    // Exceptions may contain input data. Only forward an allowlisted phase.
+    return {failure:phase};
+  } finally {
+    session?.destroy();
   }
 }
 
-export type Request = {
-  operation: string; instructions: string; payload: string; json?: boolean;
-};
+export async function infer(request:Request,current:()=>boolean,progress:(n:number)=>void) {
+  if (request.operation === "device") return localInference(request,current,progress);
+  if (request.operation !== "cloud") return {failure:"initialization"};
+  let phase = "initialization";
+  try {
+    const model = await getCloudModel(request.instructions,request.json);
+    if (!current()) return {};
+    phase = "inference";
+    const {response} = await model.generateContent(request.payload);
+    if (response.inferenceSource !== InferenceSource.IN_CLOUD) return {failure:"source"};
+    const value = response.text();
+    return value.trim() ? {value} : {failure:"empty"};
+  } catch {
+    return {failure:phase};
+  }
+}
 
-export async function infer(request: Request, current: () => boolean, progress: (value:number) => void) {
-  const local = request.operation === "device";
-  const model = local ? deviceModel(request.instructions) : await getCloudModel(request.instructions, request.json);
-  if (local) await model.initializeDeviceModel(progress);
-  if (!current()) return null;
-  const {response} = await model.generateContent(request.payload);
-  const expected = local ? InferenceSource.ON_DEVICE : InferenceSource.IN_CLOUD;
-  return response.inferenceSource === expected ? response.text() : null;
+export async function testLocalAI() {
+  const result = await localInference({operation:"device",payload:testPrompt,
+    instructions:"Reply in English."},()=>true,()=>{});
+  console.log("Gemini Nano diagnostic:",result.failure ?? "response received");
 }

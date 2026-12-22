@@ -261,3 +261,28 @@ def incident_result(text, source, model):
     if not isinstance(text, str) or len(text) > 100000:
         raise ValueError("No usable response")
     return suggestion(text, source, model=model)
+
+
+def response_schema(*, hypothesis=True, source=False):
+    """Constrain local generation. Python still validates each untrusted result."""
+    required = (["hypothesis"] if hypothesis else []) + ["verify", "change", "test"]
+    fields = {name: {"type": "string"} for name in required}
+    if source:
+        fields["replacement"] = {"type": "string", "description": "Complete revised source or empty if uncertain"}
+        required.append("replacement")
+    return {"type": "object", "properties": fields, "required": required, "additionalProperties": False}
+
+
+def failure_reason(code):
+    return {
+        "missing": "Chrome Prompt API is missing in this browser.",
+        "unavailable": "Chrome reports the model unavailable for English text.",
+        "availability": "Could not check model availability.",
+        "download": "Model download did not finish. Check Chrome and retry.",
+        "initialization": "Model session initialization failed.",
+        "inference": "Inference failed. Retry with a shorter excerpt.",
+        "empty": "Inference returned an empty response.",
+        "source": "Inference source did not match the requested provider.",
+        "parse": "The model responded, but the JSON could not be parsed.",
+        "validation": "Python rejected the model response. Check the required fields and source.",
+    }.get(code, "Model response unavailable.")
