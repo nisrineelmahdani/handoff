@@ -105,6 +105,8 @@ def prepare(api, access, data):
         description += "\n\nRelated issue: " + issue
     details = dict(repository=repository, base=base, sha=sha, path=path, title=("Suggested fix for " + path)[:120],
                    description=description + "\n", diff=diff)
+    if "caseScope" in data:
+        details["caseScope"] = data["caseScope"]
     for name, target_spec in TARGETS.items():
         if path != target_spec.path or not eligible(name, original.encode(), content.encode(), target_spec.test):
             continue

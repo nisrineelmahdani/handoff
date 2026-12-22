@@ -16,6 +16,7 @@ class Stage(StrEnum):
     RECEIVED = "Incident received"
     ANALYZED = "Evidence analyzed"
     PREPARED = "Patch and regression prepared"
+    LINKED = "GitHub draft linked"
     VERIFIED = "Verified locally · awaiting draft approval"
     APPROVED = "Draft approved for simulation"
     REVIEW = "Mock review · awaiting human decision"
@@ -48,6 +49,8 @@ class Pipeline(BaseModel):
     id: str = Field(default_factory=lambda: uuid4().hex)
     scenario: str
     contract: str | None = None
+    remote: dict | None = None
+    attempts: list[dict] = Field(default_factory=list)
     stage: Stage = Stage.RECEIVED
     revision: int = 0
     attempt: int = 1
@@ -112,7 +115,7 @@ class Pipeline(BaseModel):
         return sha256(json.dumps([self.review_digest, self.review], sort_keys=True).encode()).hexdigest()
 
     def act(self, action):
-        if action == "retry" and self.stage in (Stage.VERIFIED, Stage.REVIEW, Stage.COMPLETE) and not self.current():
+        if action == "retry" and self.stage in (Stage.VERIFIED, Stage.REVIEW, Stage.COMPLETE, Stage.LINKED) and not self.current():
             self.invalidate()
         if action == "reject" and self.stage in (Stage.VERIFIED, Stage.REVIEW):
             self.approval = self.decision = None
@@ -121,6 +124,10 @@ class Pipeline(BaseModel):
             self.approval = self.decision = None
             self.checkpoint(Stage.CANCELLED, "Cancelled by the local operator.")
         elif action == "retry" and self.stage in RETRYABLE:
+            self.attempts.append(dict(attempt=self.attempt, stage=self.stage.value,
+                                      incident=self.incident_digest, verification=self.verification,
+                                      remote=self.remote, fingerprint=self.review_digest))
+            self.remote = None
             self.attempt += 1
             self.incident_digest = None
             self.report = self.analysis = self.proposal = self.verification = None

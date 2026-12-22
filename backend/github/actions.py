@@ -123,6 +123,8 @@ def inspect(access, payload):
         raise Problem("Choose an open PR in the installed repository.", 409)
     scenario = next((k for k, t in TARGETS.items() if pull["base"]["ref"] == "demo/" + t.directory), None)
     target = dict(repository=access.repository["id"], number=number, base=base, head=head, scenario=scenario)
+    if "caseId" in payload and (base != payload.get("expectedBase") or scenario != payload.get("expectedCase")):
+        raise Problem("This pull request no longer matches the verified case.", 409)
     default = access.repository["default_branch"]
     if dispatch:
         if not scenario or payload.get("base") != base or payload.get("head") != head or payload.get("approve") is not True:
@@ -138,6 +140,9 @@ def inspect(access, payload):
             verification = latest(reader, default, target)
         except (Problem, httpx.HTTPError, ValueError, KeyError, TypeError):
             verification = {"status": "inconclusive"}
+    if ("caseId" in payload and verification["status"] == "verified"
+            and verification.get("candidateSha256") != payload.get("expectedCandidate")):
+        raise Problem("The remote repair differs from the locally verified revision.", 409)
     snapshot = dict(target, review=review, verification=verification)
     if payload["action"] != "correction":
         try:

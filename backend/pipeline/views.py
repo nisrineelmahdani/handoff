@@ -44,10 +44,10 @@ def page(title, run=None, refresh=False, **context):
                                         risks=RISKS, **context), headers=HEADERS)
 
 
-def display(run):
+def present(run):
     controls = []
     stale = run.stage == Stage.OUTDATED
-    if run.stage in (Stage.VERIFIED, Stage.REVIEW, Stage.COMPLETE):
+    if run.stage in (Stage.VERIFIED, Stage.REVIEW, Stage.COMPLETE, Stage.LINKED):
         stale = not run.current()
         if stale:
             run = run.model_copy(update={"stage": Stage.OUTDATED})
@@ -60,7 +60,12 @@ def display(run):
     if run.stage in RETRYABLE:
         controls.append(("retry", "Retry from incident"))
     if run.stage not in (Stage.COMPLETE, Stage.CANCELLED, Stage.REJECTED):
-        controls.append(("cancel", "Cancel"))
+        controls.append(("cancel", "Stop tracking locally" if run.stage == Stage.LINKED else "Cancel"))
+    return run, controls, stale
+
+
+def display(run):
+    run, controls, stale = present(run)
     return page(LABELS[run.scenario], run, run.stage in WORK, controls=controls, stale=stale)
 
 
@@ -104,14 +109,32 @@ def start(scenario: str, request: Request):
     if contract and contracts().get(contract) != scenario:
         raise HTTPException(409, "The selected contract has changed.")
     run = Store().create(scenario, contract)
+    if request.headers.get("accept") == "application/json":
+        return snapshot(run)
     return RedirectResponse("/pipeline/" + run.id, status_code=303, headers=HEADERS)
+
+
+@router.get("/workspace/recent")
+def recent(request: Request):
+    local(request)
+    return JSONResponse(Store().recent(), headers=HEADERS)
+
+
+def snapshot(run):
+    run, controls, stale = present(run)
+    data = run.model_dump(mode="json", exclude={"approval", "decision", "review_digest"})
+    data.update(state=run.stage.name, active=run.stage in WORK, controls=controls,
+                running=run.stage in WORK and Store().leased(run),
+                stale=stale, title=LABELS[run.scenario], risk=RISKS[run.scenario])
+    return JSONResponse(data, headers=HEADERS)
 
 
 @router.get("/{identifier}")
 def detail(identifier: str, request: Request):
     local(request)
     try:
-        return display(Store().read(identifier))
+        run = Store().read(identifier)
+        return snapshot(run) if request.headers.get("accept") == "application/json" else display(run)
     except KeyError:
         raise HTTPException(404) from None
 
@@ -126,7 +149,9 @@ async def decide(identifier: str, request: Request):
         data.extend(chunk)
     try:
         values = parse_qs(data.decode(), max_num_fields=2)
-        await asyncio.to_thread(Store().action, identifier, int(values["revision"][0]), values["action"][0])
+        result = await asyncio.to_thread(Store().action, identifier, int(values["revision"][0]), values["action"][0])
     except (Conflict, KeyError, ValueError):
         raise HTTPException(409, "Reload the run before taking this action.") from None
+    if request.headers.get("accept") == "application/json":
+        return snapshot(result)
     return RedirectResponse("/pipeline/" + identifier, status_code=303, headers=HEADERS)

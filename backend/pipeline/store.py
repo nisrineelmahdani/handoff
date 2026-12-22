@@ -50,6 +50,12 @@ class Store:
             raise KeyError(identifier)
         return Pipeline.model_validate_json(row[0])
 
+    def leased(self, run):
+        """Only the worker that owns this exact revision can report active execution."""
+        with closing(self.connect()) as db:
+            return db.execute("SELECT 1 FROM runs WHERE id=? AND revision=? AND lease>?",
+                              (run.id, run.revision, time.time())).fetchone() is not None
+
     def claim(self):
         with closing(self.connect()) as db:
             db.execute("BEGIN IMMEDIATE")

@@ -32,6 +32,9 @@ def login(request: Request):
 
 def execute(config, cookie, data):
     access = authorize(config, cookie)
+    if "caseId" in data:
+        from backend.pipeline.linked import linked
+        return linked(access, data)
     if data.get("action") in ("inspect", "dispatch", "correction", "approve-final"):
         from .actions import inspect
         from backend.pipeline.approval import review_panel
