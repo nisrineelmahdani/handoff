@@ -95,7 +95,9 @@ def review_panel(snapshot):
         rows.append(dict(text=f"Greptile · {review['status']}{label} · {review['pending']} unresolved or unconfirmed"))
         for finding in review["findings"]:
             state = {None: "Unknown", True: "Resolved", False: "Unresolved"}[finding["resolved"]]
-            row = dict(title=f"{finding['path']} · {state}", body=finding["body"])
+            revision = (finding.get("commit") or "unknown")[:10]
+            location = str(finding.get("path") or "Review") + (f":{finding['line']}" if finding.get("line") else "")
+            row = dict(title=f"{location} · {revision} · {state}", body=finding["body"], finding=True)
             if finding["resolved"] is not True:
                 row.update(label="Review correction request", request=dict(
                     action="correction", number=number, head=head, finding=finding["id"]))

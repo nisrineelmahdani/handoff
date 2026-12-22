@@ -54,6 +54,7 @@ def parse_review(repository, head, summaries, comments, resolved):
         score = re.search(r"Confidence Score:\s*([0-5])/5\b", text)
         if not revision or not score:
             break
+        review["reviewedHead"] = revision[1]
         if revision[1] != head:
             review["status"] = "outdated"
             break
@@ -67,7 +68,7 @@ def parse_review(repository, head, summaries, comments, resolved):
         body = redact(item.get("body") or "")[:3000]
         state = resolved.get(item["id"])
         review["findings"].append(dict(path=item.get("path"), line=item.get("line"),
-                                       body=body, resolved=state, id=item["id"]))
+                                       body=body, resolved=state, id=item["id"], commit=item.get("commit_id")))
     review["pending"] = sum(f["resolved"] is not True for f in review["findings"])
     if len(summaries) >= 100 or len(comments) >= 100:
         review.update(status="incomplete", score=None)
@@ -78,7 +79,18 @@ def retrieve(api, repository, number, head):
     summaries = api(f"/issues/{number}/comments?per_page=100")
     comments = api(f"/pulls/{number}/comments?per_page=100")
     states = resolution(api.token, repository, number, head) if comments else {}
-    return parse_review(repository, head, summaries, comments, states)
+    review = parse_review(repository, head, summaries, comments, states)
+    if review["status"] in ("unavailable", "outdated"):
+        try:
+            checks = api(f"/commits/{head}/check-runs")["check_runs"]
+            for check in checks:
+                if (check.get("head_sha") == head and check.get("app", {}).get("slug") == "greptile-apps"
+                        and check.get("name") == "Greptile Review"):
+                    review["check"] = check.get("conclusion") or check.get("status")
+                    break
+        except (Problem, TypeError, KeyError, AttributeError):
+            pass
+    return review
 
 
 def correction_request(review, head, identifier):

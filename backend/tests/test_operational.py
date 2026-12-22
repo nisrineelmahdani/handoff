@@ -130,6 +130,10 @@ def test_linked_approval_rechecks_remote_evidence(database, monkeypatch):
     dispatches = []
 
     def github(path, body=None):
+        if path == "/git/ref/heads/main":
+            return {"object":{"sha":"e"*40}}
+        if path.startswith("/actions/workflows/regression.yml/runs?"):
+            return {"workflow_runs":[]}
         if path == "/pulls/9":
             return pull
         if path.startswith("/compare/"):

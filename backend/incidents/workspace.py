@@ -130,6 +130,12 @@ class Workspace:
     remote_preview: dict | None = None
     remote_panel: list = field(default_factory=list)
     panel_revision: int = -1
+    link_number: str = ""
+    advice: dict | None = None
+    advice_status: str = ""
+    disclosure: str = ""
+    cloud_ready: bool = False
+    refresh_budget: int = 0
     provider: str = "Local workspace"
     run_error: str = ""
     draft: str | None = None
@@ -320,14 +326,29 @@ class Workspace:
         task, state = self.task, self.pending["state"]
         self.cancel_task()
         result = message.get("value")
+        if task == "advisory":
+            if self.run and state["identity"] == (self.run["id"], self.run["attempt"], self.run["revision"]):
+                provider = state["provider"]
+                try:
+                    self.advice = ai.advisory_result(result)
+                    self.advice_status = provider + " AI · Advisory only"
+                except (ValueError, TypeError, RecursionError):
+                    self.advice_status = provider + " AI unavailable or response rejected. Deterministic results retained."
+            return
         if task == "linked":
             if not self.run or state["caseId"] != self.run["id"] or state["revision"] != self.run["revision"]:
                 return
             if not result or "error" in result:
                 self.error = (result or {}).get("error") or "Unable to reach GitHub. Refresh before retrying."
+                if self.run.get("remote") and (result or {}).get("status")==409:
+                    self.run_error = "Evidence changed. Refresh this run before inspecting GitHub again."
                 self.effect("top")
                 self.remote_panel.clear()
                 self.remote_preview = None
+                self.refresh_budget = 0
+                if self.run.get("remote"):
+                    self.run["remote"].update(decision=None, verification="unconfirmed", review="unconfirmed", score=None,
+                                              run=None, gate=None, pending=None, check=None)
                 return
             response = result["data"]
             self.remote_preview = response.get("preview")
@@ -336,6 +357,8 @@ class Workspace:
             self.remote_panel = response.get("panel", [])
             self.panel_revision = response.get("revision", -1)
             if not self.remote_preview:
+                if state["action"] in ("open", "dispatch", "attach"):
+                    self.refresh_budget = 3
                 self.fetch_run(state["caseId"])
             return
         if task == "repository":
@@ -404,7 +427,10 @@ class Workspace:
         if isinstance(result, list):
             self.recent = result
             return
-        if not self.run or self.run["id"] != result["id"]:
+        if not self.run or (self.run["id"], self.run["attempt"]) != (result["id"], result["attempt"]):
+            self.advice = None
+            self.advice_status = self.disclosure = self.link_number = ""
+            self.refresh_budget = 0
             self.remote_panel.clear()
             self.remote_preview = None
         if result["state"] != "LINKED" or result["revision"] != self.panel_revision:
@@ -414,6 +440,12 @@ class Workspace:
         if changed and result["state"] in ("VERIFIED", "REVIEW", "COMPLETE", "LINKED"):
             self.effect("reveal", id="verification" if result["state"] == "VERIFIED" else "outcome")
         self.effect("remember", identifier=result["id"])
+        link = result.get("remote") or {}
+        if (result["state"] == "LINKED" and self.refresh_budget and
+                (not link.get("head") or link.get("verification") in ("requested", "in_progress", "queued", "pending")
+                 or link.get("check") in ("in_progress", "queued"))):
+            self.refresh_budget -= 1
+            self.effect("recheck", token=self.ticket, delay=8000 if link.get("head") else 0)
         if result["active"]:
             self.fetch_run(result["id"], delay=250 if result["state"] in ("RECEIVED","ANALYZED") else 650)
 
@@ -423,12 +455,37 @@ class Workspace:
         self.error = ""
         if action == "ready":
             self.online, self.device, self.development = value["online"], value["device"], value["development"]
+            self.cloud_ready = value.get("cloudReady", False)
             self.resume(value.get("resume"))
+        elif action == "recheck" and value == self.ticket and self.tab == "Workspace":
+            self.handle("remote", "inspect")
+        elif action == "link-number":
+            self.link_number = str(value)
+        elif action == "advice" and self.run and self.run["state"] == "VERIFIED" and not self.task:
+            payload = ai.advisory_request(self.run)
+            if value == "preview":
+                self.disclosure = payload
+                return
+            if value == "dismiss":
+                self.disclosure = ""
+                return
+            if value != "device" and not (value == "cloud" and self.online and self.cloud_ready and self.disclosure == payload):
+                return
+            self.disclosure = self.advice_status = ""
+            self.advice = None
+            identity = self.run["id"], self.run["attempt"], self.run["revision"]
+            self.request("advisory", value, dict(identity=identity, provider="On-device" if value=="device" else "Cloud"),
+                         instructions=ai.ADVISORY, payload=payload, json=True)
         elif action == "discard-preview":
             self.remote_preview = None
         elif action == "remote" and self.run and not self.task and not self.loading and self.online:
             if value in ("review", "inspect"):
                 body = dict(action=value)
+            elif value == "attach":
+                if not self.link_number.isascii() or not self.link_number.isdigit() or len(self.link_number)>10:
+                    self.error = "Enter a valid PR number."
+                    return
+                body = dict(action=value, number=int(self.link_number))
             elif value == "open" and self.remote_preview:
                 body = dict(action="open", proof=self.remote_preview["proof"], approve=True)
             elif type(value) is int and 0 <= value < len(self.remote_panel):
@@ -447,6 +504,7 @@ class Workspace:
             self.remote_panel.clear()
             self.remote_preview = None
             self.run_error = ""
+            self.refresh_budget = 0
             self.ticket += 1
             self.loading = False
             if value == "Incidents":
@@ -455,9 +513,11 @@ class Workspace:
                 self.resume(self.run["id"])
             self.effect("top")
         elif action == "back" and not self.task:
+            self.refresh_budget = 0
             self.ticket += 1
             self.loading = False
             self.run = None
+            self.disclosure = ""
             self.remote_preview = None
             self.remote_panel.clear()
             self.run_error = ""

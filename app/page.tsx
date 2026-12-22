@@ -47,6 +47,10 @@ function focus(effect:Effect) {
 
 async function execute(effect:Effect, send:Send, current:()=>boolean) {
   const {operation,token,contract} = effect;
+  if (operation === "recheck") {
+    window.setTimeout(()=>send("recheck",token),effect.delay);
+    return;
+  }
   if (operation === "remember") {
     try {
       if (effect.identifier) sessionStorage.setItem("handoff.run",effect.identifier);
@@ -118,7 +122,7 @@ export default function Home() {
   function send(action:string,value?:unknown) {
     const id = ++sequence.current;
     worker.current?.postMessage({action,value,sequence:id});
-    if (["logs","notes","baseline","path","excerpt","edit","context","comparison","repo-base","repo-path","repo-issue","repo-number","library-filter","library-edit"].includes(action)) {
+    if (["link-number","logs","notes","baseline","path","excerpt","edit","context","comparison","repo-base","repo-path","repo-issue","repo-number","library-filter","library-edit"].includes(action)) {
       setTyping(previous=>({...previous,[action]:{value:String(value),sequence:id}}));
     }
   }
@@ -143,7 +147,8 @@ export default function Home() {
     };
     let resume;
     try { resume = sessionStorage.getItem("handoff.run"); } catch { /* Private mode */ }
-    send("ready",{resume,online:navigator.onLine,device:"LanguageModel" in globalThis,
+    send("ready",{resume,cloudReady:Boolean(process.env.NEXT_PUBLIC_FIREBASE_APPCHECK_SITE_KEY?.trim())
+      || (process.env.NODE_ENV==="development" && location.hostname==="localhost"),online:navigator.onLine,device:"LanguageModel" in globalThis,
       development:process.env.NODE_ENV === "development"});
     function readSelection() {
       const field = document.activeElement;

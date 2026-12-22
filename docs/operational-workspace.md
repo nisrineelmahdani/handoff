@@ -41,3 +41,35 @@ node scripts/browser-smoke.mjs
 ```
 
 Chrome captures desktop and mobile PNGs under the ignored .handoff/ux directory. The operational tests exercise actual local state transitions, including refresh, failure and retry. Their GitHub responses are test doubles. No live remote validation is implied.
+
+## Observe an existing public webhook PR
+
+For a dedicated loopback demonstration, configure the installed GitHub App
+as described in the README. Set HANDOFF_GITHUB_ORIGIN=http://127.0.0.1:3000
+and HANDOFF_PUBLIC_EVIDENCE=1 on the local server before startup. This opt-in
+mode lets local visitors inspect a PR on the configured public repository.
+Leave it disabled on shared hosts. If the installation lacks Actions read,
+supply HANDOFF_ACTIONS_READ_TOKEN to the server only. Prefer a fine-grained
+token limited to the target repository with read access to Actions, metadata
+and contents. Never put credentials in browser settings or QA inputs.
+
+Run the QA worker and app, then use the GitHub path, load the duplicate
+webhook demo, analyze it and link the existing matching PR. To reproduce the
+browser check against the original demonstration repository, run
+
+```sh
+HANDOFF_OBSERVE_PR=9 node scripts/live-evidence.mjs
+```
+
+The check needs Chrome, the trusted Docker images and a compatible PR.
+It saves screenshots under .handoff/ux/live and reloads the same incident.
+Existing evidence is historical. Refresh to check the PR head and review
+again. A default-branch regression run records that revision's result and
+does not establish branch protection or inclusion of the proposed repair.
+The observer cannot publish, dispatch or approve. Those actions use the
+signed-in workflow and require explicit authorization. No merge is automatic.
+
+Model guidance is advisory. On-device inference depends on browser support.
+Review the synthetic request before any cloud call. Missing Firebase App
+Check configuration disables sending. If inference fails or returns invalid
+output, the deterministic analysis and trusted repair remain visible.

@@ -71,7 +71,7 @@ def inputs(app):
                     box(*field("Reproduction notes", "notes", "notes", data["notes"], 3),
                         *field("Baseline logs", "baseline-logs", "baseline", data["baseline"], 3), css="field")),
             css="extras"),
-        repository_controls(app) if app.provider == "GitHub" else None, css="intake")
+        element("details", element("summary", "Repository access"), repository_controls(app)) if app.provider == "GitHub" else None, css="intake")
 
 
 def disclosure(title, content):
@@ -127,6 +127,27 @@ def comparison(case, qa):
                    disclosure("Test evidence and execution details", json.dumps(qa, indent=2)), css="verification")
 
 
+def advisory(app):
+    busy = bool(app.task or app.loading)
+    if app.disclosure:
+        return box(heading("Review cloud request", "cloud-advice", "h3"),
+                   element("p", "Only the synthetic case and patch below will be sent to Firebase AI."),
+                   element("pre", app.disclosure, tabIndex=0),
+                   message("Cloud AI unavailable · Firebase App Check is not configured." if not app.cloud_ready else None),
+                   box(button("Cancel", "advice", "dismiss"),
+                       button("Approve and send", "advice", "cloud", css="primary", disabled=busy or not app.online or not app.cloud_ready),
+                       css="actions"), css="flow")
+    advice = app.advice
+    return element("details", element("summary", "AI second opinion"),
+        element("p", "Advisory only. A model cannot change the verified patch or approve it."),
+        box(button("Analyze on device", "advice", "device", disabled=busy),
+            button("Review cloud request", "advice", "preview", disabled=busy or not app.online), css="actions"),
+        message("Requesting model response…" if app.task=="advisory" else app.advice_status),
+        *(element("p", element("strong", label + " · "), advice[key]) for label,key in
+          (("Analyst hypothesis","hypothesis"),("Next check","verify"),("Developer suggestion","change"),
+           ("Regression idea","test")) if advice))
+
+
 def linked_panel(app):
     run, preview = app.run, app.remote_preview
     link = run.get("remote")
@@ -135,37 +156,72 @@ def linked_panel(app):
         return box(heading("Review GitHub draft", "github-plan"),
                    element("p", preview["repository"] + " · " + preview["base"] + " · " + preview["sha"][:10]),
                    element("pre", preview["description"]), patch_view(preview["diff"]),
-                   box(button("Cancel", "discard-preview", disabled=locked),
+                   box(button("Cancel", "discard-preview", disabled=bool(app.task)),
                        button("Approve and create draft PR", "remote", "open", css="primary", disabled=locked),
                        css="actions"), css="flow")
     if not link:
         return element("details", element("summary", "Review with GitHub"),
-                       element("p", "Check the installed repository against this fixture and prepare a preview. No write until approval."),
-                       element("a", "Sign in with GitHub", href="/api/github/auth?start=1", target="_blank",
+                       element("p", "Match an open PR against this exact repair and test. Linking makes no GitHub changes."),
+                       box(element("label", "Existing PR", htmlFor="link-pr"),
+                           element("input", id="link-pr", bind="link-number", value=app.link_number,
+                                   inputMode="numeric", placeholder="Number", disabled=locked),
+                           button("Link and inspect", "remote", "attach", disabled=locked or not app.link_number,
+                                  css="primary" if app.link_number else "quiet"), css="bind-pr"),
+                       box(element("a", "Sign in with GitHub", href="/api/github/auth?start=1", target="_blank",
                                rel="noopener noreferrer"),
-                       button("Prepare GitHub draft", "remote", "review", disabled=locked, css="primary" if app.provider == "GitHub" else "quiet"), open=app.provider=="GitHub")
-    rows = []
-    if link.get("head"):
-        rows.append(element("p", "Last checked · " + link["head"][:10] + " · Verify Fix " + link["verification"]))
-    if link.get("decision"):
-        rows.append(element("p", "Local approval recorded for " + link["decision"]["head"][:10] + ". Merge remains manual."))
+                           button("Prepare GitHub draft", "remote", "review", disabled=locked), css="actions"),
+                       open=app.provider=="GitHub")
+    rows, actions, findings_rows = [], [], []
+    fresh = bool(app.remote_panel)
     for i, row in enumerate(app.remote_panel):
-        if row.get("text"):
-            rows.append(element("p", row["text"]))
         if row.get("body"):
-            rows.append(disclosure(row.get("title") or row.get("details") or "Details", row["body"]))
-        if row.get("request") and row["request"]["action"] != "correction":
-            rows.append(button(row["label"], "remote", i, disabled=locked,
-                               css="primary" if row["request"]["action"] == "approve-final" else "quiet"))
-    return element("section", heading("GitHub · External evidence", "outcome", "h3"),
-                   element("a", "Open PR #" + str(link["number"]), href=link["url"], target="_blank",
-                           rel="noopener noreferrer"),
-                   message("Review findings need another iteration." if link.get("pending") else None),
-                   message("Refresh to recheck the remote head and review." if not app.remote_panel else None),
-                   *rows, button("Refresh GitHub evidence", "remote", "inspect", disabled=locked),
-                   element("p", "Local QA passed. Last recorded check · " +
-                           ("Remote test committed and verified." if link.get("verification") == "verified" else
-                            "Remote test status unconfirmed.") + " Merge and enforcement unconfirmed."))
+            (findings_rows if row.get("finding") else rows).append(disclosure(row.get("title") or row.get("details") or "Details", row["body"]))
+        if row.get("text") and not row["text"].startswith(("Base ", "Verification · ", "Greptile · ")):
+            rows.append(element("p", row["text"]))
+        kind = row.get("request", {}).get("action")
+        if kind in ("approve-final","dispatch") and not link.get("decision"):
+            if kind == "dispatch" and link.get("verification") == "verified":
+                continue
+            actions.append(button(row["label"], "remote", i, disabled=locked, css="primary"))
+    head = link.get("head", "")
+    reviewed = (head and link.get("reviewedHead")==head and link.get("review")=="reviewed")
+    score = str(link["score"]) + "/5" if reviewed else link.get("review") or "Pending"
+    if not reviewed and link.get("check"):
+        score = f"{score} · check {link['check']}"
+    findings = link.get("pending")
+    verification = link.get("verification") or "Pending"
+    artifact = None
+    if link.get("run"):
+        url = link["url"].split("/pull/")[0] + "/actions/runs/" + str(link["run"])
+        artifact = element("a", "Actions run #" + str(link["run"]), href=url, target="_blank", rel="noopener noreferrer")
+    gate = link.get("gate") or {}
+    protection = None
+    if gate.get("run"):
+        gate_url = link["url"].split("/pull/")[0] + "/actions/runs/" + str(gate["run"])
+        protection = element("p", "Default branch regression check · ",
+                             element("a", gate["branch"] + " " + gate["sha"][:8] + " · " + gate["status"],
+                                     href=gate_url, target="_blank", rel="noopener noreferrer"))
+    return element("section", box(heading("GitHub evidence" if fresh else "Last recorded GitHub evidence", "outcome", "h3"),
+                           element("a", "PR #" + str(link["number"]) + " ↗", href=link["url"], target="_blank",
+                                   rel="noopener noreferrer"), css="spread"),
+                   element("p", "Revision ", element("code", head[:12] or "awaiting inspection"),
+                           " · Read-only access" if link.get("readOnly") else ""),
+                   box(element("p", "Verify Fix ", element("strong", verification)),artifact, css="spread"),
+                   element("p", "Greptile ", element("strong", score),
+                           f" · {findings} unresolved" if findings is not None else ""),
+                   *findings_rows, message(link.get("reason")),
+                   message("Review findings need another iteration." if findings else None),
+                   message("Refresh before relying on these results." if not fresh else None),
+
+                   element("a", "Sign in for approval options", href="/api/github/auth?start=1", target="_blank",
+                           rel="noopener noreferrer") if link.get("readOnly") else None,
+                   element("p", "Local approval recorded. Merge remains manual.") if link.get("decision") else None,
+                   element("details", element("summary", "Review packet and test details"), *rows) if rows else None,
+                   protection,
+                   element("p", "Test committed and executed on this PR. Approval and merge remain separate. Enforcement unconfirmed."
+                           if verification=="verified" else "Local QA passed. Remote protection unconfirmed."),
+                   box(*actions, button("Refresh GitHub evidence", "remote", "inspect", disabled=locked),css="actions"),
+                   css="external")
 
 
 def flow(app):
@@ -174,7 +230,7 @@ def flow(app):
     index = PROGRESS.get(state, 0)
     if state == "LINKED":
         remote = r["remote"]
-        index = (4 if not app.remote_panel else 6 if remote.get("decision") else 5 if remote.get("review") == "reviewed"
+        index = (3 if remote.get("verification") not in ("verified",None) else 4 if not app.remote_panel else 6 if remote.get("decision") else 5 if remote.get("review") == "reviewed"
                  and not remote.get("pending") and remote.get("verification") == "verified" else 4)
     elif state not in PROGRESS:
         index = 1 if not r["analysis"] else 2 if not r["proposal"] else 3 if not r["review"] else 5
@@ -182,6 +238,8 @@ def flow(app):
         status = "Running" if r["running"] else "Pending"
     else:
         status = "Failed" if state == "FAILED" else "Needs attention"
+    if state=="LINKED" and (app.task=="linked" or r["remote"].get("verification")=="in_progress"):
+        status = "Running"
     if app.run_error:
         status = "Needs attention"
     analysis, proposal, qa = r["analysis"], r["proposal"], r["verification"]
@@ -197,11 +255,11 @@ def flow(app):
                 box(element("span", ("LINKED CASE   /   " if state=="LINKED" else "LOCAL DEMO   /   ") + r["id"][:8] + "   /   Attempt " + str(r["attempt"]), css="kicker"),
                     button("Back to workspace", "back", disabled=bool(app.task)), css="spread"),
                 heading(r["title"], "run-title"),
-                element("p", r["stage"], role="status", css="state")]
+                element("p", "GitHub PR linked" if state=="LINKED" else r["stage"], role="status", css="state")]
     if analysis:
         sections.append(element("section", box(element("h3", "Incident analysis"),
                         element("span", service + "  ·  " + analysis["severity"] + " severity", css="severity"), css="spread"),
-                        element("p", observation), element("p", "Hypothesis · " + (analysis["hypothesis"] or "Unknown")),
+                        element("p", observation), element("p", "Likely cause · " + (analysis["hypothesis"] or "Unknown")),
                         disclosure("Evidence and redacted logs", r["report"])))
     if proposal:
         sections.append(element("section", box(element("h3", "Proposed repair"),
@@ -228,17 +286,18 @@ def flow(app):
             element("p", "No pull request or test commit created. Remote enforcement unconfirmed."),
             disclosure("CI evidence · protected and deliberately regressed copies", json.dumps(r["protection"], indent=2)),
             css="resolution", id="outcome"))
-    sections.extend([element("p", r["risk"], css="muted"),
-        disclosure("Attempt history", "\n".join(e["at"][:19] + " UTC · " + e["reason"] for e in r["history"]))])
+    sections.extend([disclosure("Scope and attempt history", r["risk"] + "\n\n" + "\n".join(e["at"][:19] + " UTC · " + e["reason"] for e in r["history"]))])
     if r.get("attempts"):
         sections.append(disclosure("Previous attempts · historical only", json.dumps(r["attempts"], indent=2)))
-    if state in ("VERIFIED", "LINKED"):
+    if state == "VERIFIED" and not app.remote_preview:
+        sections.append(advisory(app))
+    if state in ("VERIFIED", "LINKED") and not app.disclosure:
         sections.append(linked_panel(app))
         if app.task == "linked":
             sections.append(message("Checking GitHub…"))
     if r.get("contract"):
         sections.append(disclosure("Requested patch SHA-256", r["contract"]))
-    if r["controls"] and not app.remote_preview:
+    if r["controls"] and not app.remote_preview and not app.disclosure:
         sections.append(box(element("span", "Local simulation only · No GitHub writes" if (state == "VERIFIED" and app.provider != "GitHub") or state == "REVIEW" else
                                     "", css="muted"),
                         *(button(name, "decide", action, css="primary" if action.startswith("approve") or action=="retry"

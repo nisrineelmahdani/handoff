@@ -106,6 +106,20 @@ def latest(api, default, target):
     return {"status": "not_run"}
 
 
+def protection(api, default, repository):
+    """Describe only the latest push check at the current default SHA, never infer enforcement."""
+    try:
+        sha = ref(api, default)
+        runs = api("/actions/workflows/regression.yml/runs?event=push&head_sha=" + sha)["workflow_runs"]
+        for run in runs:
+            if (run["head_sha"] == sha and run["head_branch"] == default and run["event"] == "push"
+                    and run["path"] == ".github/workflows/regression.yml" and run["repository"]["id"] == repository):
+                return dict(branch=default, sha=sha, run=run["id"], status=run["conclusion"] or run["status"])
+        return dict(branch=default, status="not_run", sha=sha)
+    except (Problem, httpx.HTTPError, KeyError, TypeError, ValueError):
+        return dict(branch=default, status="unavailable")
+
+
 def inspect(access, payload):
     number = payload.get("number")
     if type(number) is not int or number <= 0:
@@ -133,17 +147,25 @@ def inspect(access, payload):
             dict(ref=default, inputs=dict(pr=str(number), base=base, head=head, scenario=scenario)))
         return dict(target, verification={"status": "requested"})
     review = retrieve(api, access.repository["full_name"], number, head)
+    gate = None
     verification = {"status": "unsupported"}
     if scenario:
         try:
             reader = access.client(dict(permissions, actions="read"))
             verification = latest(reader, default, target)
-        except (Problem, httpx.HTTPError, ValueError, KeyError, TypeError):
+            if "caseId" in payload and verification["status"] == "verified":
+                gate = protection(reader, default, target["repository"])
+        except Problem as exc:
+            verification = {"status": "inconclusive", "reason": "Actions access unavailable" if exc.status in (401,403,422)
+                            else "Evidence unavailable"}
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
             verification = {"status": "inconclusive"}
     if ("caseId" in payload and verification["status"] == "verified"
             and verification.get("candidateSha256") != payload.get("expectedCandidate")):
         raise Problem("The remote repair differs from the locally verified revision.", 409)
     snapshot = dict(target, review=review, verification=verification)
+    if gate:
+        snapshot["protection"] = gate
     if payload["action"] != "correction":
         try:
             snapshot["packet"] = material(api, pull, snapshot)
@@ -157,4 +179,6 @@ def inspect(access, payload):
         if payload.get("head") != head:
             raise Problem("Review changed. Refresh before requesting a correction.", 409)
         return {"guidance": correction_request(review, head, payload.get("finding"))}
+    if getattr(access, "read_only", False):
+        return snapshot
     return checkpoint(access, snapshot, payload)

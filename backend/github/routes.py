@@ -31,7 +31,11 @@ def login(request: Request):
 
 
 def execute(config, cookie, data):
-    access = authorize(config, cookie)
+    if not cookie and "caseId" in data and data.get("action") in ("attach", "inspect"):
+        from .observer import public_reader
+        access = public_reader(config, data)
+    else:
+        access = authorize(config, cookie)
     if "caseId" in data:
         from backend.pipeline.linked import linked
         return linked(access, data)
