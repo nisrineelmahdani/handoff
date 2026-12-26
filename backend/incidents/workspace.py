@@ -127,6 +127,7 @@ class Workspace:
     recent: list = field(default_factory=list)
     ticket: int = 0
     loading: bool = False
+    browser_only: bool = False
     demo: bool = False
     remote_preview: dict | None = None
     remote_panel: list = field(default_factory=list)
@@ -246,7 +247,7 @@ class Workspace:
             logs, notes = EXAMPLES[value]
             self.replace(dict(logs=logs, notes=notes, baseline=""),
                          f"{value} example loaded. Preview redaction to review the masked logs.")
-            self.demo = value == "Duplicate webhook"
+            self.demo = not self.browser_only and value == "Duplicate webhook"
         else:
             self.replace(dict(logs=value["text"]), value["filename"] + " loaded. Preview redaction before drafting.")
         self.focus("preview-redaction-action")
@@ -578,6 +579,7 @@ class Workspace:
             self.mode = value
         elif action == "ready":
             self.online, self.device, self.development = value["online"], value["device"], value["development"]
+            self.browser_only = value.get("browserOnly", False)
             self.cloud_ready = value.get("cloudReady", False)
             self.resume(value.get("resume"))
         elif action == "recheck" and value == self.ticket and self.tab == "Workspace":

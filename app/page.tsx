@@ -153,7 +153,7 @@ export default function Home() {
     };
     let resume;
     try { resume = sessionStorage.getItem("handoff.run"); } catch { /* Private mode */ }
-    send("ready",{resume,cloudReady:Boolean(process.env.NEXT_PUBLIC_FIREBASE_APPCHECK_SITE_KEY?.trim())
+    send("ready",{resume,browserOnly:process.env.NEXT_PUBLIC_BROWSER_ONLY==="1",cloudReady:Boolean(process.env.NEXT_PUBLIC_FIREBASE_APPCHECK_SITE_KEY?.trim())
       || (process.env.NODE_ENV==="development" && location.hostname==="localhost"),online:navigator.onLine,device:"LanguageModel" in globalThis,
       development:process.env.NODE_ENV === "development"});
     function readSelection() {
