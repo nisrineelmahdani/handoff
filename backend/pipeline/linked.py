@@ -8,11 +8,11 @@ from backend.github import actions, pulls
 from backend.github.auth import Problem, canonical
 from .approval import review_panel
 from .model import Stage
-from .store import Conflict, Store
+from .store import Conflict, active_store
 
 
 def linked(access, data):
-    store = Store()
+    store = active_store()
     try:
         run = store.read(data["caseId"])
     except (KeyError, TypeError):

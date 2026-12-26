@@ -2,13 +2,13 @@
 
 [Open the GenHacks demo](https://handoff-steel-pi.vercel.app) · [Full workspace guide](docs/operational-workspace.md)
 
-Turn incident logs into an editable issue report. Select **Load demo incident**, **Analyze incident**, **Done masking →**, then **Generate draft locally**. Review the checklist and edit or export the report. Use synthetic logs when demonstrating.
+Choose **GitHub** as the repository provider and sign in. Use **Load demo incident** and **Analyze incident** to run the reviewed webhook regression. Inspect the patch, before/after evidence and controls before preparing a draft. Publishing requires a separate approval. For browser-only reporting, paste your own logs, review masks and generate a draft locally.
 
 ## What runs where
 
-Vercel serves the Next.js workspace. The build stages Pyodide and selected Python modules for a browser worker that analyzes logs, masks evidence and generates local drafts without credentials. On-device model availability depends on Chrome. Optional cloud features require Firebase configuration, App Check and user consent.
+Next.js serves the redesigned workspace. Pyodide handles log analysis and drafting in the browser. The Vercel Python function in `api/service.py` routes same-origin GitHub and pipeline requests to FastAPI. Only pinned fixtures and tests enter the native regression runners. Hosted runs advance within a request and store immutable revisions in private Vercel Blob, scoped by a seven-day browser cookie. Clearing the cookie loses access to that history. Blob retention is separate. Local installations keep SQLite and the separate worker.
 
-The seven-stage workspace also supports a local FastAPI service. Fixture execution, regression verification, persistent pipeline history and GitHub operations require that service. The public demo skips the loopback proxy and opens the webhook example in browser analysis. Run the full app locally for repair, review and approval. A remote service would need authenticated access, isolated execution and durable storage.
+Set `HANDOFF_GITHUB_ORIGIN` to `https://handoff-steel-pi.vercel.app` and register `https://handoff-steel-pi.vercel.app/api/github/auth` as a GitHub App callback. Configure the server-only GitHub variables in `.env.example` and a private production Blob store. The signed-in user needs push permission to the installed repository. GitHub Actions and external reviews depend on repository configuration. The explicitly labeled local simulation does not create GitHub evidence.
 
 ## Run the full workspace
 

@@ -14,7 +14,7 @@ from backend.incidents.ai import contract_id, excerpt_patch
 from backend.incidents.repairs import repair
 from backend.verification.native import eligible
 from .model import Stage, RETRYABLE, RISKS, WORK
-from .store import Conflict, Store
+from .store import Conflict, active_store
 
 router = APIRouter(prefix="/pipeline")
 LABELS = {"webhook": "Duplicate webhook delivery", "profile": "Missing Python profile",
@@ -24,6 +24,8 @@ HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "same-origin",
 
 
 def local(request):
+    if getattr(request.state, "hosted", False):
+        return
     host = request.headers.get("x-forwarded-host", request.headers.get("host", ""))
     if host.split(":")[0] not in ("localhost", "127.0.0.1"):
         raise HTTPException(403, "The pipeline lab is available on loopback only.")
@@ -97,7 +99,7 @@ def home(request: Request):
     if selected and selected not in LABELS:
         raise HTTPException(404, "Unsupported incident")
     return page("Incident resolution", selected=selected, suffix=suffix,
-                recent=[] if selected else Store().recent())
+                recent=[] if selected else active_store().recent())
 
 
 @router.post("/start/{scenario}")
@@ -108,7 +110,7 @@ def start(scenario: str, request: Request):
     contract = request.query_params.get("contract") or None
     if contract and contracts().get(contract) != scenario:
         raise HTTPException(409, "The selected contract has changed.")
-    run = Store().create(scenario, contract)
+    run = active_store().create(scenario, contract)
     if request.headers.get("accept") == "application/json":
         return snapshot(run)
     return RedirectResponse("/pipeline/" + run.id, status_code=303, headers=HEADERS)
@@ -132,14 +134,14 @@ def fixture_context(scenario: str, request: Request):
 @router.get("/workspace/recent")
 def recent(request: Request):
     local(request)
-    return JSONResponse(Store().recent(), headers=HEADERS)
+    return JSONResponse(active_store().recent(), headers=HEADERS)
 
 
 def snapshot(run):
     run, controls, stale = present(run)
     data = run.model_dump(mode="json", exclude={"approval", "decision", "review_digest"})
     data.update(state=run.stage.name, active=run.stage in WORK, controls=controls,
-                running=run.stage in WORK and Store().leased(run),
+                running=run.stage in WORK and active_store().leased(run),
                 stale=stale, title=LABELS[run.scenario], risk=RISKS[run.scenario])
     return JSONResponse(data, headers=HEADERS)
 
@@ -148,7 +150,7 @@ def snapshot(run):
 def detail(identifier: str, request: Request):
     local(request)
     try:
-        run = Store().read(identifier)
+        run = active_store().read(identifier)
         return snapshot(run) if request.headers.get("accept") == "application/json" else display(run)
     except KeyError:
         raise HTTPException(404) from None
@@ -164,7 +166,7 @@ async def decide(identifier: str, request: Request):
         data.extend(chunk)
     try:
         values = parse_qs(data.decode(), max_num_fields=2)
-        result = await asyncio.to_thread(Store().action, identifier, int(values["revision"][0]), values["action"][0])
+        result = await asyncio.to_thread(active_store().action, identifier, int(values["revision"][0]), values["action"][0])
     except (Conflict, KeyError, ValueError):
         raise HTTPException(409, "Reload the run before taking this action.") from None
     if request.headers.get("accept") == "application/json":

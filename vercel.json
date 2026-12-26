@@ -1,0 +1,15 @@
+{
+  "framework": "nextjs",
+  "functions": {
+    "api/service.py": {
+      "maxDuration": 120,
+      "includeFiles": "{backend/**,demo/**,scripts/report.mjs}",
+      "excludeFiles": "{node_modules/**,public/**,.next/**,backend/tests/**}"
+    }
+  },
+  "rewrites": [
+    {"source": "/api/github/auth", "destination": "/api/service?endpoint=api/github/auth"},
+    {"source": "/api/github", "destination": "/api/service?endpoint=api/github"},
+    {"source": "/pipeline/:path*", "destination": "/api/service?endpoint=pipeline/:path*"}
+  ]
+}

@@ -95,7 +95,6 @@ def inputs(app):
                       "Hybrid": "Try Gemini Nano first. Cloud escalation always asks for consent."}[app.mode], css="mode-note"),
         message("Reviewed webhook fixture · Runs locally before any GitHub action." if app.demo
                 else source.status),
-        message("Browser demo · Analyze logs and draft reports here. QA and GitHub require the local app." if app.browser_only else ""),
         box(button("Load demo incident", "sample", "Duplicate webhook", disabled=app.loading),
             element("details", element("summary", "More options"),
                     box(*(button(label, "sample", label) for label in EXAMPLES if label != "Duplicate webhook"),

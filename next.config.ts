@@ -9,7 +9,6 @@ const nextConfig: NextConfig = {
   },
   // Revision-bound GitHub evidence requires several sequential API reads.
   experimental: { proxyTimeout: 90_000 },
-  env: { NEXT_PUBLIC_BROWSER_ONLY: process.env.VERCEL ? "1" : "0" },
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {

@@ -1,0 +1,7 @@
+.env*
+.venv
+.handoff
+**/__pycache__
+.pytest_cache
+*.pem
+public/local-python

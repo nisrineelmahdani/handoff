@@ -88,3 +88,10 @@ class Store:
             raise Conflict("Stale approval. Refresh the evidence.")
         run.act(operation)
         return self.save(run)
+
+
+def active_store():
+    if os.environ.get("VERCEL") == "1":
+        from .hosted import HostedStore
+        return HostedStore()
+    return Store()

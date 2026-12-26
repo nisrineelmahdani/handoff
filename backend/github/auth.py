@@ -99,13 +99,22 @@ class Sessions:
             return item[2]
 
 
-sessions = Sessions()
+if os.getenv("VERCEL") == "1":
+    from .hosted import CookieSessions
+    sessions = CookieSessions()
+else:
+    sessions = Sessions()
 
 
 def app_jwt(config):
     now = int(time.time())
     payload = {"iat": now - 60, "exp": now + 540, "iss": config.app_id}
     message = encode(canonical({"alg": "RS256", "typ": "JWT"})) + "." + encode(canonical(payload))
+    if os.getenv("VERCEL") == "1":
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import padding
+        key = serialization.load_pem_private_key(config.private_key.encode(), password=None)
+        return message + "." + encode(key.sign(message.encode(), padding.PKCS1v15(), hashes.SHA256()))
     # Only the public signing input touches disk. Pass the PEM through a private pipe.
     with tempfile.NamedTemporaryFile() as data:
         data.write(message.encode())

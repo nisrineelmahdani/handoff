@@ -62,14 +62,14 @@ async function execute(effect:Effect, send:Send, current:()=>boolean) {
     await new Promise(resolve=>setTimeout(resolve,effect.delay));
     const result = await fetch("/pipeline/"+effect.path, {
       headers:{Accept:"application/json"},cache:"no-store",referrerPolicy:"no-referrer",
-      method:effect.form ? "POST" : "GET", signal:AbortSignal.timeout(10000),
+      method:effect.form ? "POST" : "GET", signal:AbortSignal.timeout(45000),
       body:effect.form ? new URLSearchParams(effect.form) : undefined
     }).then(r=>r.ok ? r.json() : null).catch(()=>null);
     send("pipeline",{token,result});
     return;
   }
   if (operation === "fixture") {
-    const value = await fetch("/pipeline/"+effect.path, {cache:"no-store", signal:AbortSignal.timeout(10000)})
+    const value = await fetch("/pipeline/"+effect.path, {cache:"no-store", signal:AbortSignal.timeout(45000)})
       .then(r=>r.ok ? r.json() : null).catch(()=>null);
     if (current()) send("complete",{token,value});
     return;
@@ -153,7 +153,7 @@ export default function Home() {
     };
     let resume;
     try { resume = sessionStorage.getItem("handoff.run"); } catch { /* Private mode */ }
-    send("ready",{resume,browserOnly:process.env.NEXT_PUBLIC_BROWSER_ONLY==="1",cloudReady:Boolean(process.env.NEXT_PUBLIC_FIREBASE_APPCHECK_SITE_KEY?.trim())
+    send("ready",{resume,cloudReady:Boolean(process.env.NEXT_PUBLIC_FIREBASE_APPCHECK_SITE_KEY?.trim())
       || (process.env.NODE_ENV==="development" && location.hostname==="localhost"),online:navigator.onLine,device:"LanguageModel" in globalThis,
       development:process.env.NODE_ENV === "development"});
     function readSelection() {

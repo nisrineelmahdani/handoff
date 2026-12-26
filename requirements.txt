@@ -1,0 +1,4 @@
+-r backend/requirements.txt
+cryptography==51.0.1
+vercel-blob==0.6.6
+nodejs-wheel-binaries==24.19.0
