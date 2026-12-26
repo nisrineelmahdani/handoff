@@ -1,6 +1,32 @@
 # Handoff
 
-> **Local operational development** · [Current workspace and demonstration guide](docs/operational-workspace.md). The remaining academic notes describe the frozen release.
+[Open the GenHacks demo](https://handoff-steel-pi.vercel.app) · [Full workspace guide](docs/operational-workspace.md)
+
+Turn incident logs into an editable issue report. Select **Load demo incident**, **Analyze incident**, **Done masking →**, then **Generate draft locally**. Review the checklist and edit or export the report. Use synthetic logs when demonstrating.
+
+## What runs where
+
+Vercel serves the Next.js workspace. The build stages Pyodide and selected Python modules for a browser worker that analyzes logs, masks evidence and generates local drafts without credentials. On-device model availability depends on Chrome. Optional cloud features require Firebase configuration, App Check and user consent.
+
+The seven-stage workspace also supports a local FastAPI service. Fixture execution, regression verification, persistent pipeline history and GitHub operations require that service. The public demo skips the loopback proxy and opens the webhook example in browser analysis. Run the full app locally for repair, review and approval. A remote service would need authenticated access, isolated execution and durable storage.
+
+## Run the full workspace
+
+Use Node 26 and Python 3.14 on macOS or Linux.
+
+```sh
+npm ci
+python3.14 -m venv .venv
+.venv/bin/python -m pip install -c backend/constraints-local.txt -r backend/requirements-test.txt
+npm run build
+.venv/bin/python -m backend.local --production
+```
+
+Open http://localhost:3000. See the [setup guide](docs/academic-guide.md#reproduce-the-local-environment) for Docker isolation and optional integrations. Keep credentials in local environment files outside version control.
+
+## Archived academic release
+
+The following instructions apply to the original tagged interface.
 
 **Academic edition · v1.0.0-academic**
 
