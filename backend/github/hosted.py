@@ -15,11 +15,12 @@ class CookieSessions:
         data = self.cipher().encrypt(canonical([purpose, value, time.time() + seconds]))
         if len(data) > 3800:
             raise Problem("GitHub session exceeds the browser cookie limit.", 503)
-        return data.decode()
+        return data.decode().rstrip("=")
 
     def get(self, key, purpose):
         try:
-            label, value, expires = json.loads(self.cipher().decrypt((key or "").encode()))
+            raw = (key or "").encode()
+            label, value, expires = json.loads(self.cipher().decrypt(raw + b"=" * (-len(raw) % 4)))
             if label == purpose and time.time() < expires:
                 return value
         except (InvalidToken, ValueError):
